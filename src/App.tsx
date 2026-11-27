@@ -21,6 +21,7 @@ import CheckInModal from "./components/CheckInModal";
 import VerifyEmailPage from "./components/VerifyEmailPage";
 import LiveChatWidget from "./components/LiveChatWidget";
 import { ScrollProgress } from "./components/Motion";
+import { applySeoForView } from "./lib/seo";
 import { getMarqueeConfig, MarqueeConfig, DEFAULT_MARQUEE_CONFIG, subscribeToRealtimeUpdates } from "./lib/db";
 import { useBrandConfig } from "./lib/brandConfig";
 
@@ -425,6 +426,9 @@ export default function App() {
           : "";
       window.history.pushState(null, "", `${targetPath}${preserveSearch}`);
     }
+
+    // Update page <title>, meta description, OpenGraph, Twitter cards, and canonical URL for SEO & AI search bots
+    applySeoForView(currentView, targetPath);
   }, [currentView]);
 
   useEffect(() => {

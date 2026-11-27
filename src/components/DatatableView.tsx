@@ -36,6 +36,7 @@ interface DatatableViewProps {
   onQuickCreateMember: () => void;
   onExportCSV: () => void;
   onImportCSV: (file: File) => void;
+  onOpenG3Import?: () => void;
   getProfileLabel: (type: string) => string;
   getProfileBadgeTheme: (type: string) => string;
   getStatusBadgeColor: (status: string) => string;
@@ -65,6 +66,7 @@ export default function DatatableView({
   onQuickCreateMember,
   onExportCSV,
   onImportCSV,
+  onOpenG3Import,
   getProfileLabel,
   getProfileBadgeTheme,
   getStatusBadgeColor,
@@ -145,12 +147,24 @@ export default function DatatableView({
                 }
               }}
             />
+            {onOpenG3Import && (
+              <button
+                type="button"
+                onClick={onOpenG3Import}
+                title="Import G3 Summit registrants from a Google Sheet link or CSV file"
+                className="px-3 py-2 bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-800 rounded-xl transition-all flex items-center justify-center cursor-pointer gap-1.5 text-[10px] font-black uppercase tracking-wider font-mono whitespace-nowrap"
+              >
+                <FileSpreadsheet size={13} />
+                <span>Import G3 / Sheet</span>
+              </button>
+            )}
+
             <button
               onClick={() => {
                 document.getElementById(`csv-import-input-${forceSegment || 'all'}`)?.click();
               }}
               title="Import CSV to bulk-populate database"
-              className="px-3 py-2 bg-[#103D2E]/5 hover:bg-[#103D2E]/10 border border-[#103D2E]/15 text-[#103D2E] hover:text-[#103D2E] rounded-xl transition-all flex items-center justify-center cursor-pointer gap-1.5 text-[10px] font-black uppercase tracking-wider font-mono"
+              className="px-3 py-2 bg-[#103D2E]/5 hover:bg-[#103D2E]/10 border border-[#103D2E]/15 text-[#103D2E] hover:text-[#103D2E] rounded-xl transition-all flex items-center justify-center cursor-pointer gap-1.5 text-[10px] font-black uppercase tracking-wider font-mono whitespace-nowrap"
             >
               <Upload size={13} />
               <span>Import CSV</span>
@@ -184,6 +198,7 @@ export default function DatatableView({
               ) : forceSegment === "rma" ? (
                 <>
                   <option value="all">View All RMA Cohorts</option>
+                  <option value="g3">G3 Summit 2026/2027</option>
                   <option value="teens">Right-Minded Teens</option>
                   <option value="young_leaders">Young Leaders Program</option>
                   <option value="yap">YAP Conference</option>
@@ -196,6 +211,7 @@ export default function DatatableView({
               ) : (
                 <>
                   <option value="all">View All Cohorts</option>
+                  <option value="g3">G3 Summit 2026/2027</option>
                   <option value="cii">Corper Impact Initiative (CII)</option>
                   <option value="teens">Right-Minded Teens</option>
                   <option value="young_leaders">Young Leaders Program</option>

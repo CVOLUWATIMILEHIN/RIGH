@@ -2046,6 +2046,21 @@ app.all("/api/volunteers", async (req, res) => {
   }
 });
 
+// Safe Google Sheets CSV Import Endpoint (/api/google-sheet-csv)
+app.all("/api/google-sheet-csv", async (req, res) => {
+  try {
+    // @ts-ignore - Dynamic import of Vercel serverless handler
+    const mod = await import("./api/google-sheet-csv.js");
+    if (mod && typeof mod.default === "function") {
+      return await mod.default(req, res);
+    }
+    res.status(500).json({ error: "Google Sheet CSV handler unavailable" });
+  } catch (err: any) {
+    console.error("[/api/google-sheet-csv] Server error:", err);
+    res.status(500).json({ error: err?.message || "Failed to fetch Google Sheet CSV" });
+  }
+});
+
 // Vite server asset routing setup
 async function setupViteServer() {
   // Synchronize email templates in Firestore background if connected

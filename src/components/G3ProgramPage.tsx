@@ -42,8 +42,71 @@ import {
   X
 } from "lucide-react";
 import { saveRegistration } from "../lib/db";
+import speakerPreciousFlyer from "../assets/images/g3_speaker_precious_okanume.png";
+import speakerSamuelFlyer from "../assets/images/g3_speaker_samuel_arise.png";
+import speakerVictoryFlyer from "../assets/images/g3_speaker_victory_onwuka.png";
 
 const G3_FLYER_IMAGE = "/assets/aistudio/RMA_G3A_aa832557.png";
+
+interface G3SpeakerProfile {
+  id: string;
+  name: string;
+  role: string;
+  sessionLabel: string;
+  dateLabel: string;
+  flyerImage: string;
+  downloadName: string;
+  bio: string[];
+  highlights: string[];
+}
+
+const G3_WEEK1_SPEAKERS: G3SpeakerProfile[] = [
+  {
+    id: "precious-okanume",
+    name: "Precious Okanume",
+    role: "Social Media Strategist, Digital Product Creator & Founder, Pregitals Global Ltd",
+    sessionLabel: "Week 01 Speaker • Opening Session",
+    dateLabel: "Sat. 5th Dec. 2026 • Starts 8:00 PM",
+    flyerImage: speakerPreciousFlyer,
+    downloadName: "G3_Summit_2026_Speaker_Flyer_Precious_Okanume.png",
+    bio: [
+      "Precious Okanume is a social media strategist, digital product creator and founder of Pregitals Global Ltd, a Nigerian social media and digital marketing agency serving clients across Africa, the UK and beyond.",
+      "She grew a coach's account from 70 followers to over 1,000 with 5M+ impressions in 90 days, and ran the campaign that sold out an international author's printed book. Her SMM Blueprint made over ₦500,000 in 24 hours, and her templates have reached 300+ buyers.",
+      "A published author, spoken word artist, public speaker and OAU law student, she brings storytelling, persuasion and sharp thinking to every brand."
+    ],
+    highlights: ["Founder, Pregitals Global Ltd", "5M+ Impressions in 90 Days", "Published Author & Speaker"]
+  },
+  {
+    id: "samuel-arise",
+    name: "Samuel Arise",
+    role: "Civic Technologist, AI Systems Engineer & CEO, Techeet Digital Solutions",
+    sessionLabel: "Week 01 Speaker • Opening Session",
+    dateLabel: "Sat. 5th Dec. 2026 • Starts 8:00 PM",
+    flyerImage: speakerSamuelFlyer,
+    downloadName: "G3_Summit_2026_Speaker_Flyer_Samuel_Arise.png",
+    bio: [
+      "Samuel Arise is a Civic Technologist, AI Systems Engineer and CEO of Techeet Digital Solutions, a studio building resilient web platforms and AI-powered automations for emerging-market enterprises.",
+      "A Computer Science graduate of Landmark University and two-time Creativity & Innovation Award recipient, he specializes in Neuro-Symbolic AI, pairing language models with rule-based systems to eliminate hallucinations. He also holds AI Engineering and Fluency credentials from Anthropic.",
+      "He is Programs Manager at Ideation Hub Africa and founder of Creative Minds' Forum and the Samuel Arise Mentorship School, empowering hundreds of young Africans with career strategy and AI mastery."
+    ],
+    highlights: ["CEO, Techeet Digital Solutions", "Neuro-Symbolic AI Specialist", "Programs Manager, Ideation Hub Africa"]
+  },
+  {
+    id: "victory-onwuka",
+    name: "Victory Onwuka",
+    role: "Technology Professional, Entrepreneur & Cybersecurity Analyst (IT GRC)",
+    sessionLabel: "Week 01 Speaker • Opening Session",
+    dateLabel: "Sat. 5th Dec. 2026 • Starts 8:00 PM",
+    flyerImage: speakerVictoryFlyer,
+    downloadName: "G3_Summit_2026_Speaker_Flyer_Victory_Onwuka.png",
+    bio: [
+      "Victory Onwuka is a technology professional, entrepreneur and cybersecurity analyst with expertise in Cybersecurity, IT Governance, Risk and Compliance (IT GRC), Information Security and Organisational Resilience.",
+      "She is the founder of Veesmile, a personalised call service brand that strengthens human connections, and Vee Data Services, a digital enterprise established in August 2020 that empowers people with opportunities in the digital economy.",
+      "Passionate about youth development, financial intelligence and digital skills, she believes backgrounds should never limit possibilities."
+    ],
+    highlights: ["Cybersecurity & IT GRC Analyst", "Founder, Veesmile & Vee Data Services", "Youth & Digital Skills Advocate"]
+  }
+];
 const G3_GOOGLE_FORM_DIRECT_URL = "https://forms.gle/7h9muLz6rLnB2spV7";
 const G3_GOOGLE_FORM_EMBED_URL =
   "https://docs.google.com/forms/d/e/1FAIpQLSdE1ggFc9mNCRqHb9odQnIdJLaLNs_ZoomB66JOBWFH5yOSSg/viewform?embedded=true";
@@ -82,7 +145,28 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
   const [googleFormSubmitted, setGoogleFormSubmitted] = useState<boolean>(false);
   const [showPostSubmitModal, setShowPostSubmitModal] = useState<boolean>(false);
   const [copiedWhatsapp, setCopiedWhatsapp] = useState<boolean>(false);
-  const [isFlyerModalOpen, setIsFlyerModalOpen] = useState<boolean>(false);
+  const [activeFlyerModal, setActiveFlyerModal] = useState<{
+    src: string;
+    title: string;
+    subtitle: string;
+    downloadName: string;
+  } | null>(null);
+
+  const openMainFlyerModal = () =>
+    setActiveFlyerModal({
+      src: G3_FLYER_IMAGE,
+      title: "Anticipate G3 Summit 2026/2027 — Official Flyer",
+      subtitle: "Right-Minds Africa Hub • God. Growth. Goal.",
+      downloadName: "RMA_G3_Summit_2026_2027_Official_Flyer.png"
+    });
+
+  const openSpeakerFlyerModal = (speaker: G3SpeakerProfile) =>
+    setActiveFlyerModal({
+      src: speaker.flyerImage,
+      title: `${speaker.name} — G3 Summit 2026 Speaker Flyer`,
+      subtitle: `${speaker.dateLabel} • G3 Summit 2026: The Relevance Question`,
+      downloadName: speaker.downloadName
+    });
 
   // Quick Confirmation Email & WhatsApp Dispatch state
   const [gfName, setGfName] = useState<string>("");
@@ -437,7 +521,7 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
 
                 {/* Flyer Image with interactive zoom trigger */}
                 <div
-                  onClick={() => setIsFlyerModalOpen(true)}
+                  onClick={openMainFlyerModal}
                   className="relative rounded-xl overflow-hidden cursor-pointer border border-slate-200 shadow-sm bg-slate-900 group/img aspect-square max-h-[380px] sm:max-h-[420px] flex items-center justify-center"
                 >
                   <img
@@ -494,7 +578,7 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                     <span className="text-slate-500">For information, partnerships or slots:</span>
                     <button
                       type="button"
-                      onClick={() => setIsFlyerModalOpen(true)}
+                      onClick={openMainFlyerModal}
                       className="text-brand-orange hover:text-orange-700 font-bold inline-flex items-center gap-1 cursor-pointer"
                     >
                       <span>Enlarge Flyer</span>
@@ -624,6 +708,119 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                 </div>
               );
             })}
+          </div>
+        </PageContainer>
+      </section>
+
+      {/* FEATURED SPEAKERS & OFFICIAL SPEAKER BIO FLYERS */}
+      <section id="g3-speakers" className="py-16 sm:py-20 bg-white border-b border-slate-200/80 scroll-mt-24">
+        <PageContainer>
+          <div className="space-y-10">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-6 text-left">
+              <div className="max-w-2xl space-y-2">
+                <span className="text-xs font-bold uppercase tracking-widest text-brand-orange font-mono block">
+                  G3 Summit 2026 • Confirmed Speaker Lineup
+                </span>
+                <h2 className="text-2xl sm:text-4xl font-extrabold text-brand-blue font-display tracking-tight">
+                  Meet Our Opening Session Speakers
+                </h2>
+                <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                  Join our distinguished voices on <strong className="text-brand-blue">Saturday, 5th December 2026 at 8:00 PM</strong> as we kick off G3 Summit 2026 — <em>The Relevance Question</em>. Click any speaker flyer to view in full resolution or download to share.
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-orange-50 border border-orange-200 text-brand-orange text-xs font-bold font-mono self-start lg:self-auto">
+                <Calendar size={14} />
+                <span>SAT. 5TH DEC. 2026 • STARTS 8:00 PM</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
+              {G3_WEEK1_SPEAKERS.map((speaker) => (
+                <article
+                  key={speaker.id}
+                  className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden hover:border-brand-orange/40 hover:shadow-md transition-all flex flex-col text-left"
+                >
+                  {/* Official Speaker Bio Flyer */}
+                  <div
+                    onClick={() => openSpeakerFlyerModal(speaker)}
+                    className="relative aspect-square w-full bg-slate-900 overflow-hidden cursor-pointer group border-b border-slate-200"
+                    title={`View ${speaker.name} official G3 Summit speaker flyer`}
+                  >
+                    <img
+                      src={speaker.flyerImage}
+                      alt={`${speaker.name} — G3 Summit 2026 Speaker Bio Flyer (${speaker.dateLabel})`}
+                      loading="lazy"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    />
+                    <div className="absolute inset-0 bg-slate-950/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                      <span className="px-4 py-2 rounded-xl bg-white text-brand-blue text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg">
+                        <ZoomIn size={14} className="text-brand-orange" />
+                        <span>View Full Flyer</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Speaker Details & Bio */}
+                  <div className="p-6 flex-1 flex flex-col justify-between space-y-5">
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-brand-orange">
+                          {speaker.sessionLabel}
+                        </span>
+                      </div>
+
+                      <div>
+                        <h3 className="text-xl font-extrabold text-brand-blue font-display tracking-tight">
+                          {speaker.name}
+                        </h3>
+                        <p className="text-xs font-semibold text-slate-500 mt-1 leading-snug">
+                          {speaker.role}
+                        </p>
+                      </div>
+
+                      <div className="space-y-2.5 text-xs sm:text-sm text-slate-600 leading-relaxed pt-1">
+                        {speaker.bio.map((paragraph, idx) => (
+                          <p key={idx}>{paragraph}</p>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-4 pt-4 border-t border-slate-200/80">
+                      <div className="flex flex-wrap gap-1.5">
+                        {speaker.highlights.map((tag, idx) => (
+                          <span
+                            key={idx}
+                            className="px-2.5 py-1 rounded-md bg-white border border-slate-200 text-[11px] font-semibold text-slate-700"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openSpeakerFlyerModal(speaker)}
+                          className="flex-1 px-3.5 py-2.5 bg-brand-blue hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+                        >
+                          <ZoomIn size={13} />
+                          <span>Enlarge Flyer</span>
+                        </button>
+                        <a
+                          href={speaker.flyerImage}
+                          download={speaker.downloadName}
+                          className="px-3.5 py-2.5 bg-white hover:bg-slate-100 text-brand-blue border border-slate-300 text-xs font-bold rounded-xl transition-colors inline-flex items-center justify-center gap-1.5"
+                          title={`Download ${speaker.name} speaker flyer`}
+                        >
+                          <Download size={13} />
+                          <span>Download</span>
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
           </div>
         </PageContainer>
       </section>
@@ -880,7 +1077,7 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                 <div className="flex flex-col sm:flex-row gap-5 items-start">
                   {/* Thumbnail */}
                   <div
-                    onClick={() => setIsFlyerModalOpen(true)}
+                    onClick={openMainFlyerModal}
                     className="w-32 sm:w-36 aspect-square rounded-xl overflow-hidden border border-slate-200 shadow-sm shrink-0 cursor-pointer group relative bg-slate-900"
                   >
                     <img
@@ -900,7 +1097,7 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <button
                         type="button"
-                        onClick={() => setIsFlyerModalOpen(true)}
+                        onClick={openMainFlyerModal}
                         className="px-4 py-2 bg-brand-blue hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
                       >
                         <ZoomIn size={13} />
@@ -1222,12 +1419,12 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
       </AnimatePresence>
 
       {/* =========================================================================
-          FULL-SCREEN OFFICIAL G3 SUMMIT FLYER LIGHTBOX MODAL
+          FULL-SCREEN OFFICIAL G3 SUMMIT & SPEAKER FLYER LIGHTBOX MODAL
           ========================================================================= */}
       <AnimatePresence>
-        {isFlyerModalOpen && (
+        {activeFlyerModal && (
           <div
-            onClick={() => setIsFlyerModalOpen(false)}
+            onClick={() => setActiveFlyerModal(null)}
             className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/90 backdrop-blur-md overflow-y-auto cursor-zoom-out"
           >
             <motion.div
@@ -1243,18 +1440,18 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                   <span className="w-2.5 h-2.5 rounded-full bg-brand-orange animate-pulse" />
                   <div>
                     <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-tight text-white font-display">
-                      Anticipate G3 Summit 2026/2027 — Official Flyer
+                      {activeFlyerModal.title}
                     </h3>
                     <p className="text-[11px] text-slate-400 font-mono">
-                      Right-Minds Africa Hub • God. Growth. Goal.
+                      {activeFlyerModal.subtitle}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <a
-                    href={G3_FLYER_IMAGE}
-                    download="RMA_G3_Summit_2026_2027_Official_Flyer.png"
+                    href={activeFlyerModal.src}
+                    download={activeFlyerModal.downloadName}
                     className="px-3.5 py-1.5 bg-brand-orange hover:bg-orange-600 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all inline-flex items-center gap-1.5 shadow-sm"
                   >
                     <Download size={13} />
@@ -1262,7 +1459,7 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                   </a>
                   <button
                     type="button"
-                    onClick={() => setIsFlyerModalOpen(false)}
+                    onClick={() => setActiveFlyerModal(null)}
                     className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-sm font-bold cursor-pointer transition-colors"
                   >
                     <X size={16} />
@@ -1273,8 +1470,8 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
               {/* Flyer High-Res Image Canvas */}
               <div className="p-3 sm:p-6 bg-black/60 flex items-center justify-center max-h-[75vh] overflow-auto">
                 <img
-                  src={G3_FLYER_IMAGE}
-                  alt="Right-Minds Africa Hub Anticipate G3 Summit 2026/2027 Official Flyer"
+                  src={activeFlyerModal.src}
+                  alt={activeFlyerModal.title}
                   className="max-h-[72vh] w-auto max-w-full rounded-2xl shadow-2xl object-contain border border-white/10"
                 />
               </div>
@@ -1307,12 +1504,12 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                     <span>@RightMAHub</span>
                   </a>
                   <span className="text-slate-500">•</span>
-                  <span className="font-mono text-slate-300">rightmindsafricahub.ai.studio</span>
+                  <span className="font-mono text-slate-300">rmahub.ai.studio/g3</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    setIsFlyerModalOpen(false);
+                    setActiveFlyerModal(null);
                     scrollToRegister();
                   }}
                   className="px-4 py-2 bg-brand-orange hover:bg-orange-600 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-sm transition-all"

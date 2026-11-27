@@ -1,6 +1,65 @@
-User-agent: *
+# Robots.txt for Right Minds Africa Hub (https://rmahub.ai.studio/)
+# Allows Google, Bing, ChatGPT Search (OAI-SearchBot), and AI answer engines
+
+User-agent: Googlebot
 Allow: /
+Disallow: /admin
+Disallow: /rmaadmin
+Disallow: /portal
+Disallow: /api/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /admin
 Disallow: /rmaadmin
 Disallow: /api/
 
-Sitemap: https://right-minds-africa-750356628986.europe-west1.run.app/sitemap.xml
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /rmaadmin
+Disallow: /portal
+Disallow: /api/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /admin
+Disallow: /rmaadmin
+Disallow: /portal
+Disallow: /api/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /admin
+Disallow: /rmaadmin
+Disallow: /portal
+Disallow: /api/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /admin
+Disallow: /rmaadmin
+Disallow: /portal
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /admin
+Disallow: /rmaadmin
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /admin
+Disallow: /rmaadmin
+Disallow: /api/
+
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /rmaadmin
+Disallow: /portal
+Disallow: /api/
+Disallow: /verify-email
+
+Sitemap: https://rmahub.ai.studio/sitemap.xml

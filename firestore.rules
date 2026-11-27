@@ -10,10 +10,52 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-@.+:]+$');
     }
 
-    // Connection health check path
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && (
+          request.auth.token.email.lower() in [
+            'olosundelouis@gmail.com',
+            'rightmindsafrica@gmail.com',
+            'corpersimpactinitiative@gmail.com'
+          ]
+          || (
+            exists(/databases/$(database)/documents/admins/$(request.auth.token.email.lower()))
+            && get(/databases/$(database)/documents/admins/$(request.auth.token.email.lower())).data.role != 'Public User'
+          )
+          || (
+            exists(/databases/$(database)/documents/admins/$(request.auth.token.email))
+            && get(/databases/$(database)/documents/admins/$(request.auth.token.email)).data.role != 'Public User'
+          )
+        );
+    }
+
+    function isValidRegistrationCreate(docId) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['id', 'fullName', 'email', 'phone', 'location', 'registeredAt'])
+        && data.id == docId
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 150
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 200
+        && data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 60
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 200
+        && data.registeredAt is string && data.registeredAt.size() <= 64
+        && (
+          !('paymentStatus' in data)
+          || data.paymentStatus == 'pending'
+          || (data.paymentStatus == 'verified' && ('planType' in data) && data.planType in ['free', 'waitlist'])
+        )
+        && (!('status' in data) || data.status in ['Received', 'Pending']);
+    }
+
+    // Connection health check path (strictly non-PII diagnostic markers only)
     match /test/{docId} {
       allow get: if isValidId(docId);
-      allow list: if true;
+      allow create, update: if docId.matches('^diag_[a-zA-Z0-9_-]{4,64}$')
+        && request.resource.data.keys().hasOnly(['diagnostic', 'checkedAt', 'projectId', 'databaseId'])
+        && request.resource.data.diagnostic == true
+        && request.resource.data.checkedAt is string
+        && request.resource.data.checkedAt.size() <= 64;
+      allow delete: if docId.matches('^diag_[a-zA-Z0-9_-]{4,64}$');
     }
 
     // Admin operator store: never allow plaintext password field in documents
@@ -111,11 +153,11 @@ service cloud.firestore {
       allow create, update, delete: if isValidId(docId);
     }
 
-    // Registration, Enrollment, Contact & Newsletter collections
+    // Registration collection: PII protected — public can only create validated applications; only authenticated admins can read/update/delete
     match /registrations/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow get, list: if isAdmin();
+      allow create: if isValidId(docId) && (isAdmin() || isValidRegistrationCreate(docId));
+      allow update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /checkins/{docId} {

@@ -62,6 +62,20 @@ export interface Registration {
   mentorTrainSkill?: string;
   mentorAudience?: string;
   mentorExperience?: string;
+  syncStatus?: "synced" | "pending_sync";
+}
+
+export class RegistrationSyncError extends Error {
+  public readonly registration: Registration;
+  public readonly reason: string;
+  public readonly isPendingSync: boolean = true;
+
+  constructor(message: string, registration: Registration, reason: string) {
+    super(message);
+    this.name = "RegistrationSyncError";
+    this.registration = registration;
+    this.reason = reason;
+  }
 }
 
 export interface VisitorCheckIn {
@@ -287,7 +301,11 @@ async function handleFirestoreError(error: unknown, operationType: OperationType
 }
 
 let cachedDb: any = null;
+let dbInitPromise: Promise<any> | null = null;
 let testConnectionPromise: Promise<void> | null = null;
+
+export const EXPECTED_FIREBASE_PROJECT_ID = "rightmind-african-hub";
+export const EXPECTED_FIRESTORE_DATABASE_ID = "ai-studio-e4b5d071-b5f6-4b34-8c74-ef5cd4aa6c65";
 
 if (typeof window !== "undefined") {
   try {
@@ -315,18 +333,21 @@ let cachedAuth: any = null;
 
 export async function getFirebaseConfig() {
   const configModule = await import("../firebase-applet-config.json").catch(() => null);
-  const fileConfig = configModule?.default || {};
+  const fileConfig: Record<string, string> = (configModule as any)?.default || {};
 
   const env = (import.meta as any).env || {};
+  // Prefer the authoritative firebase-applet-config.json so stale VITE_FIREBASE_* env vars
+  // cannot redirect writes away from rightmind-african-hub / ai-studio-e4b5d071-b5f6-4b34-8c74-ef5cd4aa6c65.
   return {
-    projectId: env.VITE_FIREBASE_PROJECT_ID || fileConfig.projectId || "",
-    apiKey: env.VITE_FIREBASE_API_KEY || fileConfig.apiKey || "",
-    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || fileConfig.authDomain || "",
-    firestoreDatabaseId: env.VITE_FIREBASE_DATABASE_ID || fileConfig.firestoreDatabaseId || "(default)",
-    storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || fileConfig.storageBucket || "",
-    messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || fileConfig.messagingSenderId || "",
-    appId: env.VITE_FIREBASE_APP_ID || fileConfig.appId || "",
-    measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || fileConfig.measurementId || "",
+    projectId: fileConfig.projectId || env.VITE_FIREBASE_PROJECT_ID || EXPECTED_FIREBASE_PROJECT_ID,
+    apiKey: fileConfig.apiKey || env.VITE_FIREBASE_API_KEY || "",
+    authDomain: fileConfig.authDomain || env.VITE_FIREBASE_AUTH_DOMAIN || "",
+    firestoreDatabaseId:
+      fileConfig.firestoreDatabaseId || env.VITE_FIREBASE_DATABASE_ID || EXPECTED_FIRESTORE_DATABASE_ID,
+    storageBucket: fileConfig.storageBucket || env.VITE_FIREBASE_STORAGE_BUCKET || "",
+    messagingSenderId: fileConfig.messagingSenderId || env.VITE_FIREBASE_MESSAGING_SENDER_ID || "",
+    appId: fileConfig.appId || env.VITE_FIREBASE_APP_ID || "",
+    measurementId: fileConfig.measurementId || env.VITE_FIREBASE_MEASUREMENT_ID || "",
     recaptchaSiteKey: fileConfig.recaptchaSiteKey || "",
   };
 }
@@ -350,55 +371,59 @@ export async function getFirebaseAuth() {
 
 export async function getFirestoreDb() {
   if (cachedDb) return cachedDb;
+  if (dbInitPromise) return dbInitPromise;
 
-  const config = await getFirebaseConfig();
-  if (!config.projectId && !config.apiKey) {
-    throw new Error("Firebase configuration not found.");
-  }
-
-  const { initializeApp, getApps, getApp } = await import("firebase/app");
-  const { initializeFirestore, setLogLevel } = await import("firebase/firestore");
-
-  try {
-    setLogLevel("silent");
-  } catch (e) {}
-
-  const app = getApps().length === 0 ? initializeApp(config) : getApp();
-
-  const dbId = (config.firestoreDatabaseId && config.firestoreDatabaseId !== "(default)")
-    ? config.firestoreDatabaseId
-    : undefined;
-
-  // Initialize Firestore with experimentalForceLongPolling to prevent 10s WebSocket timeouts in container sandboxes
-  cachedDb = dbId
-    ? initializeFirestore(app, {
-        ignoreUndefinedProperties: true,
-        experimentalForceLongPolling: true,
-      }, dbId)
-    : initializeFirestore(app, {
-        ignoreUndefinedProperties: true,
-        experimentalForceLongPolling: true,
-      });
-
-  // Enable Firestore offline persistence for users where appropriate (browser environments)
-  // We bypass persistence inside iframes because cross-origin sandbox restrictions block IndexedDB and can hang Firestore connections.
-  if (typeof window !== "undefined") {
-    const isIframe = window.self !== window.top;
-    if (!isIframe) {
-      const { enableMultiTabIndexedDbPersistence } = await import("firebase/firestore");
-      enableMultiTabIndexedDbPersistence(cachedDb).catch((err) => {
-        console.warn("Firestore offline persistence failed to enable:", err.code);
-      });
-    } else {
-      console.info("Firestore offline persistence skipped in iframe environment to prevent sandbox blockages.");
+  dbInitPromise = (async () => {
+    const config = await getFirebaseConfig();
+    if (!config.projectId && !config.apiKey) {
+      throw new Error("Firebase configuration not found.");
     }
-  }
 
-  if (!testConnectionPromise) {
-    testConnectionPromise = runTestConnection(cachedDb);
-  }
+    const { initializeApp, getApps, getApp } = await import("firebase/app");
+    const { initializeFirestore, getFirestore, setLogLevel } = await import("firebase/firestore");
 
-  return cachedDb;
+    try {
+      setLogLevel("silent");
+    } catch (e) {}
+
+    const app = getApps().length === 0 ? initializeApp(config) : getApp();
+
+    const dbId =
+      config.firestoreDatabaseId && config.firestoreDatabaseId !== "(default)"
+        ? config.firestoreDatabaseId
+        : undefined;
+
+    // Initialize Firestore with experimentalForceLongPolling to prevent WebSocket hangs in preview/sandbox iframes
+    try {
+      cachedDb = dbId
+        ? initializeFirestore(
+            app,
+            {
+              ignoreUndefinedProperties: true,
+              experimentalForceLongPolling: true,
+            },
+            dbId
+          )
+        : initializeFirestore(app, {
+            ignoreUndefinedProperties: true,
+            experimentalForceLongPolling: true,
+          });
+    } catch (initErr: any) {
+      // If Firestore was already initialized on this app instance, reuse it for the exact database ID
+      cachedDb = dbId ? getFirestore(app, dbId) : getFirestore(app);
+    }
+
+    if (!testConnectionPromise) {
+      testConnectionPromise = runTestConnection(cachedDb);
+    }
+
+    return cachedDb;
+  })().catch((err) => {
+    dbInitPromise = null;
+    throw err;
+  });
+
+  return dbInitPromise;
 }
 
 // Memory queue for batched/debounced Firestore writes
@@ -494,14 +519,11 @@ async function processQueue() {
         job.resolve(job.data);
       } catch (individualError: any) {
         const indText = individualError instanceof Error ? individualError.message : String(individualError);
-        if (
-          indText.includes("Cloud Firestore API has not been used") || 
-          indText.includes("firestore.googleapis.com") ||
-          indText.includes("PERMISSION_DENIED") ||
-          indText.includes("NOT_FOUND") ||
-          indText.includes("5 NOT_FOUND") ||
-          (individualError && (individualError.code === "not-found" || individualError.code === "permission-denied" || individualError.code === 5 || individualError.code === 7))
-        ) {
+        const isApiReallyDisabled =
+          indText.includes("Cloud Firestore API has not been used") ||
+          indText.includes("API has not been used in project");
+
+        if (isApiReallyDisabled) {
           if (typeof window !== "undefined") {
             (window as any).__rma_firestore_disabled = true;
             window.dispatchEvent(new Event("rma_firestore_status_changed"));
@@ -511,7 +533,7 @@ async function processQueue() {
             const db = await getFirestoreDb();
             await disableNetwork(db).catch(() => null);
           } catch (e) {}
-          job.resolve(job.data); // Fall back to local success
+          job.resolve(job.data); // Fall back to local success only when API is disabled
         } else {
           console.error(`Individual write fallback failed for ${job.type} on ${job.docId}:`, individualError);
           job.reject(individualError);
@@ -594,19 +616,31 @@ export async function autoSyncFirestore(): Promise<void> {
           await deleteDoc(docRef);
         }
 
+        // When a pending registration syncs successfully, mark it synced in localStorage and trigger post-registration hooks
+        if (job.collection === "registrations" && job.type === "set" && job.data) {
+          try {
+            const localRaw = localStorage.getItem("rma_registrations");
+            if (localRaw) {
+              const list: Registration[] = JSON.parse(localRaw);
+              const updated = list.map((item) =>
+                item.id === job.docId ? { ...item, syncStatus: "synced" as const } : item
+              );
+              localStorage.setItem("rma_registrations", JSON.stringify(updated));
+            }
+          } catch {}
+
+          // Best-effort post-sync notification & email trigger
+          dispatchRegistrationSideEffects(db, job.data as Registration).catch(() => null);
+        }
+
         console.log(`[SYNC] Job successfully synced: ${job.type} on ${job.collection}/${job.docId}`);
         processedCount++;
       } catch (err: any) {
         console.error(`[SYNC] Job failed to sync, holding in queue:`, err);
-        // Keep in queue for next cycle unless rules explicitly forbid
         const errMsg = (err?.message || String(err)).toLowerCase();
-        if (
-          errMsg.includes("permission") || 
-          errMsg.includes("unauthorized") || 
-          errMsg.includes("denied") || 
-          errMsg.includes("authorized")
-        ) {
-          console.warn("[SYNC] Operation rejected by security rules. Dropping invalid job.", job.docId);
+        // Keep in queue for next cycle unless explicitly invalid
+        if (errMsg.includes("exceeds the maximum allowed size")) {
+          console.warn("[SYNC] Payload exceeded Firestore 1MB limit. Dropping unrecoverable job.", job.docId);
         } else {
           remainingQueue.push(job);
         }
@@ -663,7 +697,129 @@ function queueWrite(job: Omit<WriteJob, "resolve" | "reject" | "createdAt">): Pr
   });
 }
 
-export async function saveRegistration(reg: Omit<Registration, "id" | "registeredAt">): Promise<Registration> {
+async function dispatchRegistrationSideEffects(db: any, savedReg: Registration): Promise<void> {
+  const programType = savedReg.programType || "cii";
+  const programName = savedReg.programName || "Corper Impact Initiative (CII)";
+
+  // 1. Create target-team system notification document (non-blocking)
+  try {
+    const { doc, setDoc } = await import("firebase/firestore");
+    const notifId = `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    let adminTeam = "General Admins";
+    let title = "New Registration Received";
+    let message = `${savedReg.fullName} registered for ${programName}.`;
+
+    if (programType === "cii") {
+      adminTeam = "CII admins";
+      title = "New CII Registration";
+      message = `[CII ADM] ${savedReg.fullName} registered. Batch: ${savedReg.batch || "N/A"}, State: ${savedReg.location || "N/A"}, Plan: ${savedReg.planType || "N/A"}.`;
+    } else if (programType === "course") {
+      adminTeam = "LMS admins";
+      title = "New Course Enrollment";
+      message = `[LMS ADM] ${savedReg.fullName} enrolled in Course: ${programName || "Reinvention Blueprint"}.`;
+    } else if (programType === "event") {
+      adminTeam = "Event coordinators";
+      title = "New Event Registration";
+      message = `[EVT COORD] ${savedReg.fullName} registered for Event: ${programName || "RMA Meetup"}.`;
+    } else if (programType === "teens") {
+      adminTeam = "Right-Minded Teens Team";
+      title = "New RMT Application";
+      message = `[RMT ADM] ${savedReg.fullName} registered for Teens Program.`;
+    } else {
+      adminTeam = `${programName} Unit`;
+      title = `New ${programName} Application`;
+      message = `[${programType.toUpperCase()} ADM] ${savedReg.fullName} created a new application.`;
+    }
+
+    const notifData = {
+      id: notifId,
+      type: "registration",
+      title,
+      message,
+      timestamp: new Date().toISOString(),
+      isRead: false,
+      link: savedReg.id,
+      adminTeam
+    };
+    await setDoc(doc(db, "notifications", notifId), notifData);
+  } catch (notifErr) {
+    console.warn("Could not dispatch registration workspace notification to Firestore:", notifErr);
+  }
+
+  // 2. Save audit log (non-blocking)
+  saveAuditLog({
+    adminEmail: "anonymous_registrant",
+    action: "REGISTRATION_SUCCESS",
+    details: `Confirmed Firestore registration: id=${savedReg.id}, code=${savedReg.referenceNumber}, name=${savedReg.fullName}, email=${savedReg.email}, programType=${savedReg.programType}`
+  }).catch((aucErr) => console.warn("Failed to create registration success audit log:", aucErr));
+
+  // 3. SECURE BACKEND EMAIL TRIGGER (Authoritative Resend dispatch + Firestore email_logs persistence)
+  try {
+    fetch("/api/email/trigger", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        event: "REGISTRATION_CREATED",
+        registrationId: savedReg.id,
+        payload: savedReg
+      })
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json().catch(() => null);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("rma_email_logs_updated"));
+        }
+        return data;
+      })
+      .catch(async (err) => {
+        console.warn("Background email dispatch network alert, recording offline fallback log:", err);
+        const applicantName = savedReg.fullName || "Applicant";
+        const regId = savedReg.registrationId || savedReg.id;
+        const whatsappUrl =
+          (savedReg as any).whatsappLink ||
+          (programType === "g3"
+            ? "https://chat.whatsapp.com/Edz8GULjFbXEbT9e1K3Gfk?s=cl&p=a&mlu=4&ilr=4&iam=2"
+            : programType === "volunteer"
+            ? "https://chat.whatsapp.com/HbcAPEL2tVMIZBrzIAsx4o?s=cl&p=a&mlu=4&ilr=4&iam=2"
+            : programType === "cii"
+              ? "https://chat.whatsapp.com/DoI8xpE60FeKMi4sEtE3wI"
+              : "https://chat.whatsapp.com/FyF1K3OqB4mIDnrefGzMfC");
+        const fallbackSubject =
+          programType === "volunteer"
+            ? "Application Received – Right-Minds Africa Hub Internship & Volunteer Team"
+            : `Application Received: Welcome to ${programName}`;
+        const fallbackBody = `Dear ${applicantName},\n\nThank you for applying for ${programName}.\n\n* Application Reference ID: ${regId}\n* Official WhatsApp Link: ${whatsappUrl}\n\nJoin WhatsApp Community: ${whatsappUrl}\n\nWarm regards,\nRight-Minds Africa Hub Team`;
+        const emailLogId = `mail-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        await saveEmailLog({
+          id: emailLogId,
+          registrationId: regId,
+          programType,
+          recipient: savedReg.email,
+          subject: fallbackSubject,
+          status: "failed",
+          sentTime: new Date().toISOString(),
+          deliveryResult: `Offline queue fallback (${err?.message || "network unreachable"})`,
+          body: fallbackBody
+        }).catch(() => null);
+      });
+  } catch (apiErr) {
+    console.warn("Background email dispatch error (non-blocking):", apiErr);
+  }
+}
+
+export interface SaveRegistrationOptions {
+  skipEmailTrigger?: boolean;
+  skipNotification?: boolean;
+  registeredAtOverride?: string;
+}
+
+export async function saveRegistration(
+  reg: Omit<Registration, "id" | "registeredAt">,
+  options?: SaveRegistrationOptions
+): Promise<Registration> {
   // Determine canonical program variables
   let programType = "cii";
   let programName = "Corper Impact Initiative (CII)";
@@ -675,6 +831,10 @@ export async function saveRegistration(reg: Omit<Registration, "id" | "registere
     programType = "cii";
     programName = "Corper Impact Initiative (CII)";
     prefix = "CII-2026-";
+  } else if (t === "g3" || t.includes("g3")) {
+    programType = "g3";
+    programName = reg.programName || "G3 Summit 2026/2027 — The Relevance Question";
+    prefix = "G3-2026-";
   } else if (t.includes("teen") || t.includes("rmt")) {
     programType = "teens";
     programName = "Right-Minded Teens";
@@ -716,206 +876,159 @@ export async function saveRegistration(reg: Omit<Registration, "id" | "registere
 
   let referenceNumber = "";
 
-  // 0. Auto-increment index lookup with 2-second timeout to prevent stalling
+  // 0. Generate canonical registration reference ID without requiring public read access to registrations PII
   try {
-    const listPromise = getRegistrations().catch(() => []);
-    const timeoutPromise = new Promise<Registration[]>((res) => setTimeout(() => res([]), 2000));
-    const list = await Promise.race([listPromise, timeoutPromise]);
-    
-    let max = 0;
-    if (list && list.length > 0) {
-      for (const item of list) {
-        const ref = item.registrationId || item.referenceNumber || "";
-        if (ref.startsWith(prefix)) {
-          const parts = ref.split("-");
-          if (parts.length >= 3) {
-            const idx = parseInt(parts[2], 10);
-            if (!isNaN(idx) && idx > max) {
-              max = idx;
+    const auth = await getFirebaseAuth().catch(() => null);
+    if (auth && auth.currentUser) {
+      const listPromise = getRegistrations().catch(() => []);
+      const timeoutPromise = new Promise<Registration[]>((res) => setTimeout(() => res([]), 2000));
+      const list = await Promise.race([listPromise, timeoutPromise]);
+
+      let max = 0;
+      if (list && list.length > 0) {
+        for (const item of list) {
+          const ref = item.registrationId || item.referenceNumber || "";
+          if (ref.startsWith(prefix)) {
+            const parts = ref.split("-");
+            if (parts.length >= 3) {
+              const idx = parseInt(parts[2], 10);
+              if (!isNaN(idx) && idx > max) {
+                max = idx;
+              }
             }
           }
         }
       }
+      const nextVal = String(max + 1).padStart(4, "0");
+      referenceNumber = `${prefix}${nextVal}`;
+    } else {
+      // Collision-resistant 4-digit + entropy code for public registrants (no collection list read needed)
+      const timeTail = String(Date.now()).slice(-3);
+      const randDigit = Math.floor(Math.random() * 10);
+      referenceNumber = `${prefix}${timeTail}${randDigit}`;
     }
-    const nextVal = String(max + 1).padStart(4, "0");
-    referenceNumber = `${prefix}${nextVal}`;
   } catch (cntErr) {
     console.warn("Failed calculating dynamic sequence index, using random fallback:", cntErr);
     referenceNumber = `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
   }
 
-  // Clean any undefined fields so Firestore doesn't complain
-  const newReg: Registration = JSON.parse(
+  const nowIso = options?.registeredAtOverride || new Date().toISOString();
+  const docId = `reg-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+  // Clean any undefined fields so Firestore accepts the document cleanly
+  const cloudPayload: Registration = JSON.parse(
     JSON.stringify({
       ...reg,
-      id: `reg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: docId,
       registrationId: referenceNumber,
       referenceNumber,
       programType,
       programName,
-      applicantName: reg.applicantName || reg.fullName || "",
-      fullName: reg.fullName || reg.applicantName || "",
-      registeredAt: new Date().toISOString(),
-      submissionDate: new Date().toISOString(),
+      applicantName: (reg.applicantName || reg.fullName || "").trim(),
+      fullName: (reg.fullName || reg.applicantName || "").trim(),
+      email: (reg.email || "").trim(),
+      phone: (reg.phone || "").trim(),
+      location: (reg.location || "").trim(),
+      registeredAt: nowIso,
+      submissionDate: nowIso,
       status: reg.status || "Received"
     })
   );
 
-  // 1. Persist to Local Storage FIRST (Guarantees data is never lost)
+  // Guard against Firestore's hard 1 MiB document size limit (e.g. oversized base64 payment receipt)
+  const payloadBytes = new TextEncoder().encode(JSON.stringify(cloudPayload)).length;
+  if (payloadBytes > 950_000) {
+    throw new Error(
+      "Your payment receipt image is too large to upload. Please attach a smaller image or screenshot (under 500 KB) and submit again."
+    );
+  }
+
+  // 1. Direct write to Cloud Firestore (registrations collection on rightmind-african-hub / ai-studio-e4b5d071-b5f6-4b34-8c74-ef5cd4aa6c65)
+  // Do NOT report cloud success unless Firestore confirms this write.
+  const path = "registrations";
+  let db: any;
+
+  try {
+    const { doc, setDoc } = await import("firebase/firestore");
+    db = await getFirestoreDb();
+    const docRef = doc(db, path, cloudPayload.id);
+
+    const writePromise = setDoc(docRef, cloudPayload);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("Firestore write timed out after 15 seconds. Please check your internet connection and retry.")), 15000);
+    });
+
+    await Promise.race([writePromise, timeoutPromise]);
+    console.log("[REGISTRATION] Confirmed write in Firestore registrations/" + cloudPayload.id);
+  } catch (fsErr: any) {
+    const reason = fsErr instanceof Error ? fsErr.message : String(fsErr);
+    console.error("[REGISTRATION] Firestore write failed; preserving locally as pending_sync:", reason);
+
+    const pendingReg: Registration = {
+      ...cloudPayload,
+      syncStatus: "pending_sync"
+    };
+
+    // Preserve registration in localStorage as pending sync + queue for offline recovery
+    if (typeof window !== "undefined") {
+      try {
+        const localData = localStorage.getItem("rma_registrations");
+        const list: Registration[] = localData ? JSON.parse(localData) : [];
+        const filtered = list.filter((item) => item.id !== pendingReg.id);
+        filtered.unshift(pendingReg);
+        localStorage.setItem("rma_registrations", JSON.stringify(filtered));
+      } catch (e) {
+        console.error("Local storage pending-sync save error:", e);
+      }
+
+      saveOfflineQueueItem({
+        type: "set",
+        collection: path,
+        docId: cloudPayload.id,
+        data: cloudPayload
+      });
+    }
+
+    saveAuditLog({
+      adminEmail: "anonymous_registrant",
+      action: "REGISTRATION_PENDING_SYNC",
+      details: `Firestore write failed; saved locally as pending sync: id=${cloudPayload.id}, code=${cloudPayload.referenceNumber}, email=${cloudPayload.email}. Reason: ${reason}`
+    }).catch(() => null);
+
+    throw new RegistrationSyncError(
+      `We could not confirm your registration with our cloud database yet (${reason}). Your details (Ref: ${cloudPayload.referenceNumber}) have been saved on this device as Pending Sync — please check your internet connection and click Retry Sync.`,
+      pendingReg,
+      reason
+    );
+  }
+
+  // 2. Firestore confirmed the write — persist confirmed copy in localStorage
+  const confirmedReg: Registration = {
+    ...cloudPayload,
+    syncStatus: "synced"
+  };
+
   if (typeof window !== "undefined") {
     try {
       const localData = localStorage.getItem("rma_registrations");
       const list: Registration[] = localData ? JSON.parse(localData) : [];
-      list.unshift(newReg); // Prepend to show newest first
-      localStorage.setItem("rma_registrations", JSON.stringify(list));
+      const filtered = list.filter((item) => item.id !== confirmedReg.id);
+      filtered.unshift(confirmedReg);
+      localStorage.setItem("rma_registrations", JSON.stringify(filtered));
       window.dispatchEvent(new Event("rma_registration_submitted"));
     } catch (e) {
       console.error("Local storage save error:", e);
     }
   }
 
-  // 2. Direct write to Firestore with 5-second max timeout & non-blocking fallback
-  const path = "registrations";
-  const executeFirestoreSync = async () => {
-    const { doc, setDoc } = await import("firebase/firestore");
-    const db = await getFirestoreDb();
-    const docRef = doc(db, path, newReg.id);
-    await setDoc(docRef, newReg);
-    console.log("Successfully committed registration to Firestore:", newReg.id);
-
-    // Create target-team system notification document
-    try {
-      const notifId = `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-      let adminTeam = "General Admins";
-      let title = "New Registration Received";
-      let message = `${newReg.fullName} registered for ${newReg.programName}.`;
-
-      if (programType === "cii") {
-        adminTeam = "CII admins";
-        title = "New CII Registration";
-        message = `[CII ADM] ${newReg.fullName} registered. Batch: ${newReg.batch || "N/A"}, State Code: ${newReg.location || "N/A"}.`;
-      } else if (programType === "course") {
-        adminTeam = "LMS admins";
-        title = "New Course Enrollment";
-        message = `[LMS ADM] ${newReg.fullName} enrolled in Course: ${newReg.programName || "Reinvention Blueprint"}.`;
-      } else if (programType === "event") {
-        adminTeam = "Event coordinators";
-        title = "New Event Registration";
-        message = `[EVT COORD] ${newReg.fullName} registered for Event: ${newReg.programName || "RMA Meetup"}.`;
-      } else if (programType === "teens") {
-        adminTeam = "Right-Minded Teens Team";
-        title = "New RMT Application";
-        message = `[RMT ADM] ${newReg.fullName} registered for Teens Program.`;
-      } else {
-        adminTeam = `${programName} Unit`;
-        title = `New ${programName} Application`;
-        message = `[${programType.toUpperCase()} ADM] ${newReg.fullName} created a new application.`;
-      }
-
-      const notifData = {
-        id: notifId,
-        type: "registration",
-        title,
-        message,
-        timestamp: new Date().toISOString(),
-        isRead: false,
-        link: newReg.id,
-        adminTeam
-      };
-      await setDoc(doc(db, "notifications", notifId), notifData);
-    } catch (notifErr) {
-      console.warn("Could not dispatch registration workspace notification to Firestore:", notifErr);
-    }
-
-    // Save audit log
-    saveAuditLog({
-      adminEmail: "anonymous_registrant",
-      action: "REGISTRATION_SUCCESS",
-      details: `Successful registration commit: id=${newReg.id}, code=${newReg.referenceNumber}, name=${newReg.fullName}, email=${newReg.email}, programType=${newReg.programType}`
-    }).catch(aucErr => console.warn("Failed to create registration success audit log:", aucErr));
-  };
-
-  const firestoreTimeoutPromise = new Promise((_, reject) => {
-    setTimeout(() => reject(new Error("Firestore write timeout (5000ms elapsed)")), 5000);
-  });
-
-  try {
-    await Promise.race([executeFirestoreSync(), firestoreTimeoutPromise]);
-  } catch (fsErr: any) {
-    console.warn("[REGISTRATION] Firestore write delayed or offline. Queuing write for offline background sync:", fsErr?.message || fsErr);
-    
-    // Backup queue write so offline sync worker will persist to Firestore as soon as connection is live
-    queueWrite({
-      type: "set",
-      collection: path,
-      docId: newReg.id,
-      data: newReg
-    }).catch(qErr => console.error("Queue backup write error:", qErr));
-
-    saveAuditLog({
-      adminEmail: "anonymous_registrant",
-      action: "REGISTRATION_QUEUED_OFFLINE",
-      details: `Registration queued offline: id=${newReg.id}, code=${newReg.referenceNumber}, name=${newReg.fullName}, email=${newReg.email}. Reason: ${fsErr?.message || String(fsErr)}`
-    }).catch(() => null);
+  // 3. Dispatch notifications, audit log, and confirmation email trigger (non-blocking after confirmed Firestore write)
+  if (!options?.skipEmailTrigger && !options?.skipNotification) {
+    dispatchRegistrationSideEffects(db, confirmedReg).catch((err) => {
+      console.warn("[REGISTRATION] Post-write side effects warning:", err);
+    });
   }
 
-  // 3. SECURE BACKEND EMAIL TRIGGER (Authoritative Resend dispatch + Firestore email_logs persistence)
-  try {
-    fetch("/api/email/trigger", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        event: "REGISTRATION_CREATED",
-        registrationId: newReg.id,
-        payload: newReg
-      })
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const data = await res.json().catch(() => null);
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new Event("rma_email_logs_updated"));
-        }
-        return data;
-      })
-      .catch(async (err) => {
-        console.warn("Background email dispatch network alert, recording offline fallback log:", err);
-        const applicantName = newReg.fullName || "Applicant";
-        const regId = newReg.registrationId || newReg.id;
-        const whatsappUrl =
-          (newReg as any).whatsappLink ||
-          (programType === "g3"
-            ? "https://chat.whatsapp.com/Edz8GULjFbXEbT9e1K3Gfk?s=cl&p=a&mlu=4&ilr=4&iam=2"
-            : programType === "volunteer"
-            ? "https://chat.whatsapp.com/HbcAPEL2tVMIZBrzIAsx4o?s=cl&p=a&mlu=4&ilr=4&iam=2"
-            : programType === "cii"
-              ? "https://chat.whatsapp.com/DoI8xpE60FeKMi4sEtE3wI"
-              : "https://chat.whatsapp.com/FyF1K3OqB4mIDnrefGzMfC");
-        const fallbackSubject =
-          programType === "volunteer"
-            ? "Application Received – Right-Minds Africa Hub Internship & Volunteer Team"
-            : `Application Received: Welcome to ${programName}`;
-        const fallbackBody = `Dear ${applicantName},\n\nThank you for applying for ${programName}.\n\n* Application Reference ID: ${regId}\n* Official WhatsApp Link: ${whatsappUrl}\n\nJoin WhatsApp Community: ${whatsappUrl}\n\nWarm regards,\nRight-Minds Africa Hub Team`;
-        const emailLogId = `mail-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-        await saveEmailLog({
-          id: emailLogId,
-          registrationId: regId,
-          programType,
-          recipient: newReg.email,
-          subject: fallbackSubject,
-          status: "failed",
-          sentTime: new Date().toISOString(),
-          deliveryResult: `Offline queue fallback (${err?.message || "network unreachable"})`,
-          body: fallbackBody
-        }).catch(() => null);
-      });
-  } catch (apiErr) {
-    console.warn("Background email dispatch error (non-blocking):", apiErr);
-  }
-
-  return newReg;
+  return confirmedReg;
 }
 
 // Function to update registration in both local state and Firestore (fast sync)
@@ -1065,6 +1178,107 @@ export async function getFirebaseConfigInfo(): Promise<FirebaseConfigInfo> {
     projectId: config.projectId || "Unknown",
     firestoreDatabaseId: config.firestoreDatabaseId || "Unknown"
   };
+}
+
+export interface FirestoreConnectionDiagnosticResult {
+  ok: boolean;
+  projectId: string;
+  databaseId: string;
+  matchesExpectedDatabase: boolean;
+  writeSucceeded: boolean;
+  readSucceeded: boolean;
+  cleanupSucceeded: boolean;
+  latencyMs: number;
+  authSignedIn: boolean;
+  authEmail: string | null;
+  checkedAt: string;
+  error?: string;
+}
+
+// Safe Firestore connection diagnostic (writes/reads/deletes a non-PII marker under /test/diag_*; exposes no credentials)
+export async function runFirestoreConnectionDiagnostic(): Promise<FirestoreConnectionDiagnosticResult> {
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const checkedAt = new Date().toISOString();
+  const config = await getFirebaseConfig();
+  const projectId = config.projectId || "Unknown";
+  const databaseId = config.firestoreDatabaseId || "(default)";
+  const matchesExpectedDatabase =
+    projectId === EXPECTED_FIREBASE_PROJECT_ID &&
+    databaseId === EXPECTED_FIRESTORE_DATABASE_ID;
+
+  let authSignedIn = false;
+  let authEmail: string | null = null;
+  try {
+    const auth = await getFirebaseAuth().catch(() => null);
+    if (auth?.currentUser) {
+      authSignedIn = true;
+      authEmail = auth.currentUser.email || null;
+    }
+  } catch {}
+
+  let writeSucceeded = false;
+  let readSucceeded = false;
+  let cleanupSucceeded = false;
+
+  try {
+    const { doc, setDoc, getDocFromServer, deleteDoc } = await import("firebase/firestore");
+    const db = await getFirestoreDb();
+    const diagId = `diag_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
+    const diagRef = doc(db, "test", diagId);
+
+    const probeOp = async () => {
+      await setDoc(diagRef, {
+        diagnostic: true,
+        checkedAt,
+        projectId,
+        databaseId
+      });
+      writeSucceeded = true;
+
+      const snap = await getDocFromServer(diagRef);
+      readSucceeded = snap.exists() && snap.data()?.diagnostic === true;
+
+      await deleteDoc(diagRef);
+      cleanupSucceeded = true;
+    };
+
+    const timeout = new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("Diagnostic check timed out after 10 seconds")), 10000);
+    });
+
+    await Promise.race([probeOp(), timeout]);
+
+    const endedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    return {
+      ok: writeSucceeded && readSucceeded,
+      projectId,
+      databaseId,
+      matchesExpectedDatabase,
+      writeSucceeded,
+      readSucceeded,
+      cleanupSucceeded,
+      latencyMs: Math.max(1, Math.round(endedAt - startedAt)),
+      authSignedIn,
+      authEmail,
+      checkedAt
+    };
+  } catch (err: any) {
+    const endedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    return {
+      ok: false,
+      projectId,
+      databaseId,
+      matchesExpectedDatabase,
+      writeSucceeded,
+      readSucceeded,
+      cleanupSucceeded,
+      latencyMs: Math.max(1, Math.round(endedAt - startedAt)),
+      authSignedIn,
+      authEmail,
+      checkedAt,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
 }
 
 // Scrolling announcement settings state structure

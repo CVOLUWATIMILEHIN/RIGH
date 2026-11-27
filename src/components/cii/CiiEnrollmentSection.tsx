@@ -13,9 +13,16 @@ import {
   Clock, 
   ShieldCheck, 
   Facebook, 
-  ArrowUpRight 
+  ArrowUpRight,
+  RefreshCw,
+  AlertTriangle
 } from "lucide-react";
-import { saveRegistration } from "../../lib/db";
+import {
+  saveRegistration,
+  autoSyncFirestore,
+  Registration,
+  RegistrationSyncError
+} from "../../lib/db";
 
 interface CiiEnrollmentSectionProps {
   selectedPlan: "waitlist" | "free" | "growth" | "impact";
@@ -49,6 +56,9 @@ export default function CiiEnrollmentSection({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [confirmedRegistration, setConfirmedRegistration] = useState<Registration | null>(null);
+  const [pendingSyncRegistration, setPendingSyncRegistration] = useState<Registration | null>(null);
+  const [isRetryingSync, setIsRetryingSync] = useState(false);
 
   const handlePillarToggle = (pillarId: string) => {
     let updated = [...selectedPillars];
@@ -189,38 +199,87 @@ export default function CiiEnrollmentSection({
 
     try {
       setIsSubmitting(true);
-      await saveRegistration({
-        fullName: formData.fullName,
-        email: formData.email,
-        phone: formData.phone,
+      setPendingSyncRegistration(null);
+
+      const isPaidPlan = formData.planType !== "free" && formData.planType !== "waitlist";
+      const savedReg = await saveRegistration({
+        fullName: formData.fullName.trim(),
+        email: formData.email.trim(),
+        phone: formData.phone.trim(),
         profileType: `cii-${formData.planType}`,
-        location: formData.stateOfService,
+        programType: "cii",
+        programName: "Corper Impact Initiative (CII)",
+        location: formData.stateOfService.trim(),
         batch: formData.batch,
         primaryGoal: primaryGoalText,
         planType: formData.planType,
-        paymentReference: (formData.planType !== "free" && formData.planType !== "waitlist") ? paymentReference : undefined,
-        paymentReceipt: (formData.planType !== "free" && formData.planType !== "waitlist") ? receiptBase64 : undefined,
-        paymentStatus: (formData.planType !== "free" && formData.planType !== "waitlist") ? "pending" : "verified",
+        paymentReference: isPaidPlan ? paymentReference.trim() : undefined,
+        paymentReceipt: isPaidPlan ? receiptBase64 : undefined,
+        paymentStatus: isPaidPlan ? "pending" : "verified",
         status: "Received"
       });
+
+      // Only mark submitted after Firestore has confirmed the write
+      setConfirmedRegistration(savedReg);
+      setPendingSyncRegistration(null);
       setIsSubmitted(true);
     } catch (err: any) {
-      let friendlyError = "There was a problem submitting your application. Please try again.";
-      if (err?.message) {
-        try {
-          if (err.message.trim().startsWith("{")) {
-            const parsed = JSON.parse(err.message);
-            if (parsed.error) friendlyError = parsed.error;
-          } else {
+      if (err instanceof RegistrationSyncError || err?.isPendingSync) {
+        setPendingSyncRegistration(err.registration || null);
+        setSubmitError(
+          err.message ||
+            "Your registration could not be confirmed in the cloud database yet. It has been saved locally as Pending Sync."
+        );
+      } else {
+        let friendlyError = "There was a problem submitting your application. Please try again.";
+        if (err?.message) {
+          try {
+            if (err.message.trim().startsWith("{")) {
+              const parsed = JSON.parse(err.message);
+              if (parsed.error) friendlyError = parsed.error;
+            } else {
+              friendlyError = err.message;
+            }
+          } catch {
             friendlyError = err.message;
           }
-        } catch {
-          friendlyError = err.message;
         }
+        setSubmitError(friendlyError);
       }
-      setSubmitError(friendlyError);
+      setIsSubmitted(false);
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleRetryPendingSync = async () => {
+    if (!pendingSyncRegistration) return;
+    setIsRetryingSync(true);
+    setSubmitError("");
+    try {
+      await autoSyncFirestore();
+      // Check if this registration is still in the offline pending queue
+      const rawQueue = typeof window !== "undefined" ? localStorage.getItem("rma_offline_sync_queue") : null;
+      const queue = rawQueue ? JSON.parse(rawQueue) : [];
+      const stillPending = queue.some(
+        (item: any) => item.collection === "registrations" && item.docId === pendingSyncRegistration.id
+      );
+
+      if (!stillPending) {
+        setConfirmedRegistration({ ...pendingSyncRegistration, syncStatus: "synced" });
+        setPendingSyncRegistration(null);
+        setIsSubmitted(true);
+      } else {
+        setSubmitError(
+          `Cloud sync still failed for Ref ${pendingSyncRegistration.referenceNumber}. Your application remains safely stored on this device as Pending Sync — please check your internet connection and try again.`
+        );
+      }
+    } catch (err: any) {
+      setSubmitError(
+        `Retry sync failed (${err?.message || "network unreachable"}). Your application (Ref ${pendingSyncRegistration.referenceNumber}) remains safely stored as Pending Sync.`
+      );
+    } finally {
+      setIsRetryingSync(false);
     }
   };
 
@@ -372,7 +431,7 @@ export default function CiiEnrollmentSection({
                           PAYMENT EVIDENCE SUBMITTED
                         </h4>
                         <p className="text-slate-600 text-xs sm:text-sm max-w-sm mx-auto">
-                          Thank you, Leader! Your proof of payment for the <span className="font-bold capitalize">{formData.planType} Fellowship</span> has been logged to our registry database under candidate reference <span className="font-mono font-bold">#PROV-{Date.now().toString().substring(8)}</span>.
+                          Thank you, Leader! Your proof of payment for the <span className="font-bold capitalize">{formData.planType} Fellowship</span> has been logged to our registry database under candidate reference <span className="font-mono font-bold">{confirmedRegistration?.referenceNumber || confirmedRegistration?.registrationId || "CONFIRMED"}</span>.
                         </p>
                       </div>
 
@@ -418,6 +477,8 @@ export default function CiiEnrollmentSection({
                     <button
                       onClick={() => {
                         setIsSubmitted(false);
+                        setConfirmedRegistration(null);
+                        setPendingSyncRegistration(null);
                         setPaymentReference("");
                         setReceiptFile(null);
                         setReceiptBase64("");
@@ -441,8 +502,27 @@ export default function CiiEnrollmentSection({
               ) : (
                 <form onSubmit={handleSubmit} className="space-y-5">
                   {submitError && (
-                    <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-lg text-xs font-semibold">
-                      {submitError}
+                    <div className="p-4 bg-red-50 border border-red-200 text-red-900 rounded-xl text-xs space-y-2.5">
+                      <div className="flex items-start gap-2 font-semibold">
+                        <AlertTriangle size={15} className="text-red-600 shrink-0 mt-0.5" />
+                        <span>{submitError}</span>
+                      </div>
+                      {pendingSyncRegistration && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-red-200/80">
+                          <span className="text-[11px] font-mono font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                            STATUS: PENDING CLOUD SYNC • REF: {pendingSyncRegistration.referenceNumber}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleRetryPendingSync}
+                            disabled={isRetryingSync}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wider rounded-lg cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw size={12} className={isRetryingSync ? "animate-spin" : ""} />
+                            {isRetryingSync ? "Retrying Sync..." : "Retry Cloud Sync Now"}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 

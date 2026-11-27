@@ -60,6 +60,8 @@ import {
   createClientSignedSession,
   getFirebaseConfig,
   getFirebaseConfigInfo,
+  runFirestoreConnectionDiagnostic,
+  FirestoreConnectionDiagnosticResult,
   getAdminOperators,
   saveAdminOperator,
   deleteAdminOperator,
@@ -88,6 +90,7 @@ import DashboardOverview from "./DashboardOverview";
 import DatatableView from "./DatatableView";
 import QuickCreateModal from "./QuickCreateModal";
 import AdminVisitorMonitoring from "./AdminVisitorMonitoring";
+import AdminG3ImportModal from "./AdminG3ImportModal";
 import AdminUserManagement from "./AdminUserManagement";
 import AdminEvents from "./AdminEvents";
 import AdminResources from "./AdminResources";
@@ -203,6 +206,8 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
   const [dbStatus, setDbStatus] = useState<string>("Connecting...");
   const [isRefreshingCloud, setIsRefreshingCloud] = useState(false);
   const [listenerTriggerCount, setListenerTriggerCount] = useState<number>(0);
+  const [dbDiagResult, setDbDiagResult] = useState<FirestoreConnectionDiagnosticResult | null>(null);
+  const [isRunningDbDiag, setIsRunningDbDiag] = useState(false);
 
   // Marquee settings state
   const [marqueeEnabled, setMarqueeEnabled] = useState(true);
@@ -221,6 +226,7 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
   // Quick Create Modal controller state
   const [isQuickCreateModalOpen, setIsQuickCreateModalOpen] = useState(false);
   const [quickCreateModalTab, setQuickCreateModalTab] = useState<"member" | "checkin" | "announcement">("member");
+  const [isG3ImportModalOpen, setIsG3ImportModalOpen] = useState(false);
 
   // Volunteer Intake Form Backend Toolbar State
   const [volunteerFormMode, setVolunteerFormMode] = useState<"google_form" | "interactive">(() => {
@@ -1635,9 +1641,13 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
           setLastSyncTime(new Date().toLocaleTimeString());
           setCacheStatus("Streaming Updates (Live Snapshot Listener Active)");
           setDbStatus("Online (Real-time Feed)");
-        }, (err) => {
+        }, (err: any) => {
           console.warn("Real-time registration snapshot error:", err);
-          setDbStatus("Permission / Sync blocked");
+          if (err?.code === "permission-denied") {
+            setDbStatus("Firebase Auth Required (Sign in with Google/Firebase)");
+          } else {
+            setDbStatus("Permission / Sync blocked");
+          }
         });
       } catch (e) {
         console.warn("Failed to subscribe to registrations snapshot:", e);
@@ -1834,6 +1844,33 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     }
   };
 
+  // Run safe Firestore diagnostic (confirms active project ID, database ID, and test write/read without exposing credentials)
+  const handleRunDbDiagnostic = async () => {
+    setIsRunningDbDiag(true);
+    try {
+      const result = await runFirestoreConnectionDiagnostic();
+      setDbDiagResult(result);
+      setProjectId(result.projectId);
+      setDatabaseId(result.databaseId);
+      if (result.ok) {
+        addTerminalLog(
+          `✅ [DIAGNOSTIC] Firestore test write/read PASSED in ${result.latencyMs}ms (Project: ${result.projectId}, DB: ${result.databaseId}, Auth: ${result.authSignedIn ? result.authEmail : "Not signed into Firebase Auth"}).`
+        );
+        showFeedback(`Firestore connection test passed (${result.latencyMs}ms).`, "success");
+      } else {
+        addTerminalLog(
+          `❌ [DIAGNOSTIC] Firestore test write/read FAILED (Project: ${result.projectId}, DB: ${result.databaseId}): ${result.error || "Unknown error"}`
+        );
+        showFeedback(`Firestore connection test failed: ${result.error || "Unknown error"}`, "error");
+      }
+    } catch (err: any) {
+      addTerminalLog(`❌ [DIAGNOSTIC] Error running connection test: ${err?.message || String(err)}`);
+      showFeedback("Failed to run database diagnostic.", "error");
+    } finally {
+      setIsRunningDbDiag(false);
+    }
+  };
+
   const getConnectionIndicator = () => {
     const statusLower = dbStatus.toLowerCase();
     if (statusLower.includes("online") || statusLower.includes("streaming") || statusLower.includes("real-time") || statusLower.includes("connected") || statusLower.includes("active")) {
@@ -1930,6 +1967,13 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     if (selectedProfileFilter !== "all") {
       if (selectedProfileFilter === "cii") {
         result = result.filter(reg => reg.profileType?.startsWith("cii"));
+      } else if (selectedProfileFilter === "g3") {
+        result = result.filter(
+          reg =>
+            reg.programType?.toLowerCase() === "g3" ||
+            reg.profileType?.toLowerCase() === "g3" ||
+            (reg.programName || "").toLowerCase().includes("g3")
+        );
       } else {
         result = result.filter(reg => reg.profileType === selectedProfileFilter);
       }
@@ -2392,6 +2436,9 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     if (type?.startsWith("cii")) {
       return "bg-[#E76F51]/10 text-[#E76F51] border-[#E76F51]/25 font-bold shadow-2xs";
     }
+    if (type === "g3") {
+      return "bg-orange-50 text-orange-700 border-orange-200 font-bold shadow-2xs";
+    }
     switch (type) {
       case "corps_member":
         return "bg-teal-50 text-teal-800 border-teal-120";
@@ -2409,6 +2456,9 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
   const getProfileLabel = (type: string) => {
     if (type?.startsWith("cii")) {
       return "CII Impact Fellow";
+    }
+    if (type === "g3") {
+      return "G3 Summit 2026/2027";
     }
     switch (type) {
       case "corps_member": return "RMA - Corps Member";
@@ -2718,14 +2768,33 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                 </div>
               </div>
               
-              <button
-                onClick={handleSyncNow}
-                disabled={isRefreshingCloud}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#103D2E] bg-emerald-50 hover:bg-emerald-100/80 active:bg-emerald-100 border border-emerald-200/50 rounded-xl transition duration-150 disabled:opacity-50 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCloud ? "animate-spin" : ""}`} />
-                {isRefreshingCloud ? "Syncing..." : "Sync Now"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsG3ImportModalOpen(true)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-orange-800 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-xl transition duration-150 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-orange-600" />
+                  Import G3 / Sheet
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRunDbDiagnostic}
+                  disabled={isRunningDbDiag}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition duration-150 disabled:opacity-50 cursor-pointer"
+                >
+                  <ShieldCheck className={`w-3.5 h-3.5 text-emerald-700 ${isRunningDbDiag ? "animate-pulse" : ""}`} />
+                  {isRunningDbDiag ? "Testing DB..." : "Test Connection"}
+                </button>
+                <button
+                  onClick={handleSyncNow}
+                  disabled={isRefreshingCloud}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#103D2E] bg-emerald-50 hover:bg-emerald-100/80 active:bg-emerald-100 border border-emerald-200/50 rounded-xl transition duration-150 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCloud ? "animate-spin" : ""}`} />
+                  {isRefreshingCloud ? "Syncing..." : "Sync Now"}
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-6 gap-3.5 pt-1">
@@ -2734,8 +2803,8 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                 <span className="text-xs font-mono font-medium text-slate-900 truncate block" title={projectId}>{projectId}</span>
               </div>
               <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1">
-                <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider block">Collection Queried</span>
-                <span className="text-xs font-mono font-medium text-slate-900 block">registrations</span>
+                <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider block">Firestore Database ID</span>
+                <span className="text-xs font-mono font-medium text-slate-900 truncate block" title={databaseId}>{databaseId}</span>
               </div>
               <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1">
                 <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider block">Total Documents</span>
@@ -2754,6 +2823,38 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                 {getConnectionIndicator()}
               </div>
             </div>
+
+            {dbDiagResult && (
+              <div
+                className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                  dbDiagResult.ok
+                    ? "bg-emerald-50/70 border-emerald-200 text-emerald-900"
+                    : "bg-rose-50/80 border-rose-200 text-rose-900"
+                }`}
+              >
+                <div className="space-y-0.5 text-left">
+                  <div className="font-bold flex flex-wrap items-center gap-2">
+                    <span>{dbDiagResult.ok ? "Firestore Test Write/Read Passed" : "Firestore Test Write/Read Failed"}</span>
+                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/80 border border-current/15">
+                      {dbDiagResult.latencyMs}ms
+                    </span>
+                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/80 border border-current/15">
+                      Write: {dbDiagResult.writeSucceeded ? "OK" : "FAIL"} • Read: {dbDiagResult.readSucceeded ? "OK" : "FAIL"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono opacity-85">
+                    Project: {dbDiagResult.projectId} • Database: {dbDiagResult.databaseId} • Firebase Auth:{" "}
+                    {dbDiagResult.authSignedIn ? `Active (${dbDiagResult.authEmail || "Verified"})` : "Not signed in (use Google Sign-In for protected cloud reads)"}
+                  </div>
+                  {dbDiagResult.error && (
+                    <div className="text-[11px] font-medium text-rose-700">Error: {dbDiagResult.error}</div>
+                  )}
+                </div>
+                <span className="text-[10px] font-mono opacity-75 shrink-0">
+                  Checked {new Date(dbDiagResult.checkedAt).toLocaleTimeString()}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Internship Application Form & Spreadsheet Backend Toolbar */}
@@ -2973,6 +3074,7 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                   }}
                   onExportCSV={handleExportCSV}
                   onImportCSV={handleImportCSV}
+                  onOpenG3Import={() => setIsG3ImportModalOpen(true)}
                   getProfileLabel={getProfileLabel}
                   getProfileBadgeTheme={getProfileBadgeTheme}
                   getStatusBadgeColor={getStatusBadgeColor}
@@ -4399,6 +4501,28 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
           </div>
         </div>
       )}
+
+      <AdminG3ImportModal
+        isOpen={isG3ImportModalOpen}
+        onClose={() => setIsG3ImportModalOpen(false)}
+        existingRegistrations={registrations}
+        onImportComplete={async (importedCount, skippedCount, sourceLabel) => {
+          const freshData = await getRegistrations(true);
+          setRegistrations(freshData);
+          showFeedback(
+            `Imported ${importedCount} G3 Summit registrant${importedCount === 1 ? "" : "s"} into Firestore${skippedCount > 0 ? ` (${skippedCount} duplicates skipped)` : ""}.`,
+            "success"
+          );
+          addTerminalLog(
+            `📊 [G3 IMPORT] Imported ${importedCount} G3 registrants from ${sourceLabel} into Firestore (${skippedCount} duplicates skipped).`
+          );
+          saveAuditLog({
+            adminEmail: currentAdminUser?.username || "Admin",
+            action: "G3 Registrants Imported",
+            details: `Imported ${importedCount} G3 Summit registrants from ${sourceLabel} (${skippedCount} duplicates skipped).`
+          }).catch(() => null);
+        }}
+      />
 
     </div>
   );
