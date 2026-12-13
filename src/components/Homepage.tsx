@@ -373,24 +373,81 @@ export default function Homepage({ onOpenJoin, onNavigate }: HomepageProps) {
                     G3 SERIES 2026/2027 • THE RELEVANCE QUESTION
                   </span>
                   <span className="text-xs font-mono font-semibold text-slate-500">
-                    Every Saturday in Dec 2026 &amp; Jan 2, 2027 • God. Growth. Goals.
+                    Every Saturday in Dec 2026 &amp; Jan 2, 2027 • Session 1 Recap Live
                   </span>
                 </div>
                 <h3 className="text-lg sm:text-xl font-extrabold text-brand-blue font-display tracking-tight">
                   The Human Advantage: Who Will You Become in a Changing World?
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Five progressive Saturday conversations exploring Identity, Skills &amp; Value Creation, Adaptability &amp; AI, Relationships &amp; Influence, and Intentional Living &amp; Execution—through the three interconnected dimensions of God, Growth, and Goals.
+                  Five progressive Saturday conversations exploring Identity, Skills &amp; Value Creation, Adaptability &amp; AI, Relationships &amp; Influence, and Intentional Living &amp; Execution—starting with our Dec 5 Session 1 recap on Identity &amp; Personal Responsibility.
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 shrink-0 self-start sm:self-auto">
               <button
+                onClick={() => {
+                  onNavigate("initiatives-g3");
+                  setTimeout(() => {
+                    document.getElementById("g3-session-1-summary")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }, 180);
+                }}
+                className="px-5 py-3 bg-white hover:bg-slate-50 text-brand-blue border border-slate-300 text-xs font-bold rounded-xl uppercase tracking-wider transition-all cursor-pointer font-mono inline-flex items-center gap-2"
+              >
+                Read Session 1 Summary
+              </button>
+              <button
                 onClick={() => onNavigate("initiatives-g3")}
                 className="px-6 py-3 bg-brand-orange hover:bg-brand-orange/90 text-white text-xs font-bold rounded-xl uppercase tracking-wider transition-all cursor-pointer font-mono inline-flex items-center gap-2 shadow-sm"
               >
                 Explore G3 Series 2026/2027 <ArrowRight size={14} />
+              </button>
+            </div>
+          </div>
+
+          {/* Hangout with SMD Zaria Reboot 2027 Spotlight Banner */}
+          <div className="mt-6 p-6 sm:p-8 bg-gradient-to-r from-[#2E1065] via-[#701A75] to-[#3B0764] text-white rounded-2xl shadow-md flex flex-col lg:flex-row items-center justify-between gap-6 text-left group">
+            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5 flex-1">
+              <div
+                onClick={() => onNavigate("hangout-smd")}
+                className="w-28 sm:w-32 aspect-square rounded-xl overflow-hidden border border-white/20 shadow-sm shrink-0 cursor-pointer relative bg-slate-900 group/flyer hover:ring-2 hover:ring-amber-300 transition-all"
+              >
+                <img
+                  src="/assets/aistudio/Right-Minds_Africa_Hub_Hangout_Poster_ccaab525.png"
+                  alt="Hangout with SMD Zaria Reboot 2027 Official Flyer"
+                  className="w-full h-full object-cover transition-transform group-hover/flyer:scale-105"
+                  loading="lazy"
+                />
+                <span className="absolute bottom-1.5 inset-x-1.5 py-0.5 bg-black/80 backdrop-blur-xs text-[9px] font-bold text-center text-amber-300 rounded font-mono uppercase tracking-widest">
+                  Zaria 2027
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-bold uppercase tracking-wider font-mono">
+                    HANGOUT WITH SMD • ZARIA REBOOT 2027
+                  </span>
+                  <span className="text-xs font-mono font-semibold text-purple-200">
+                    Saturday, 9th Jan 2027 • 10:00 AM • Fee: ₦4,000 • 20 Slots Max
+                  </span>
+                </div>
+                <h3 className="text-lg sm:text-xl font-extrabold text-white font-display tracking-tight">
+                  Reflect • Reset • Refocus with Gracious-Esther (SoundMind-DOCTOR)
+                </h3>
+                <p className="text-sm text-purple-100 leading-relaxed max-w-2xl">
+                  An exclusive restorative leadership gathering in Zaria, Nigeria. Step away from distractions, calibrate your mindset, and secure your registration pass today.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 shrink-0 self-start sm:self-auto">
+              <button
+                onClick={() => onNavigate("hangout-smd")}
+                className="px-6 py-3.5 bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black rounded-xl uppercase tracking-wider transition-all cursor-pointer font-mono inline-flex items-center gap-2 shadow-md"
+              >
+                Register for SMD Hangout <ArrowRight size={14} />
               </button>
             </div>
           </div>

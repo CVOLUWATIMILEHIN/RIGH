@@ -10,9 +10,21 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-@.+:]+$');
     }
 
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email.lower() == 'olosundelouis@gmail.com';
+    }
+
     function isAdmin() {
-      return request.auth != null
-        && request.auth.token.email != null
+      return isVerifiedUser()
         && (
           request.auth.token.email.lower() in [
             'olosundelouis@gmail.com',
@@ -22,17 +34,32 @@ service cloud.firestore {
           || (
             exists(/databases/$(database)/documents/admins/$(request.auth.token.email.lower()))
             && get(/databases/$(database)/documents/admins/$(request.auth.token.email.lower())).data.role != 'Public User'
-          )
-          || (
-            exists(/databases/$(database)/documents/admins/$(request.auth.token.email))
-            && get(/databases/$(database)/documents/admins/$(request.auth.token.email)).data.role != 'Public User'
+            && get(/databases/$(database)/documents/admins/$(request.auth.token.email.lower())).data.status != 'Suspended'
           )
         );
+    }
+
+    function isPublicSettingDoc(docId) {
+      return docId in [
+        'marquee',
+        'payment_settings',
+        'cms_settings',
+        'events_settings',
+        'resources_settings',
+        'gallery_settings',
+        'g3_summit',
+        'courses_settings',
+        'deleted_courses',
+        'teen_bootcamp_config',
+        'chat_settings',
+        'google_forms'
+      ];
     }
 
     function isValidRegistrationCreate(docId) {
       let data = request.resource.data;
       return data.keys().hasAll(['id', 'fullName', 'email', 'phone', 'location', 'registeredAt'])
+        && data.keys().size() <= 45
         && data.id == docId
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 150
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 200
@@ -47,252 +74,297 @@ service cloud.firestore {
         && (!('status' in data) || data.status in ['Received', 'Pending']);
     }
 
-    // Connection health check path (strictly non-PII diagnostic markers only)
+    // Connection health check path (read-only ping for clients; write diagnostic restricted to admins)
     match /test/{docId} {
       allow get: if isValidId(docId);
-      allow create, update: if docId.matches('^diag_[a-zA-Z0-9_-]{4,64}$')
+      allow create, update: if isAdmin()
+        && docId.matches('^diag_[a-zA-Z0-9_-]{4,64}$')
         && request.resource.data.keys().hasOnly(['diagnostic', 'checkedAt', 'projectId', 'databaseId'])
         && request.resource.data.diagnostic == true
         && request.resource.data.checkedAt is string
         && request.resource.data.checkedAt.size() <= 64;
-      allow delete: if docId.matches('^diag_[a-zA-Z0-9_-]{4,64}$');
+      allow delete: if isAdmin() && docId.matches('^diag_[a-zA-Z0-9_-]{4,64}$');
     }
 
-    // Admin operator store: never allow plaintext password field in documents
+    // Admin operator directory: strictly protected against enumeration and privilege escalation
     match /admins/{adminEmail} {
-      allow get: if isValidId(adminEmail);
-      allow list: if true;
-      allow create, update: if isValidId(adminEmail)
+      allow get: if isAdmin()
+        || (isSignedIn() && request.auth.token.email.lower() == adminEmail.lower());
+      allow list: if isAdmin();
+      allow create, update: if isSuperAdmin()
+        && isValidId(adminEmail)
         && request.resource.data.keys().hasAll(['email', 'role'])
         && !('password' in request.resource.data);
-      allow delete: if isValidId(adminEmail);
+      allow delete: if isSuperAdmin()
+        && isValidId(adminEmail)
+        && adminEmail.lower() != 'olosundelouis@gmail.com';
     }
 
-    // Public-readable site configuration & content collections
+    // Site settings: sensitive credentials (email_settings, supabase_config) are strictly Admin-only
     match /settings/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow get: if isAdmin() || (isValidId(docId) && isPublicSettingDoc(docId));
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
+    // Public-readable CMS & catalog collections (writes strictly restricted to verified Admins)
     match /programs/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /events/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /announcements/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /resources/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /team_members/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /testimonials/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /partners/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /historical_records/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /courses/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /course_modules/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /course_lessons/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /course_quizzes/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
     match /course_certificates/{docId} {
       allow get: if isValidId(docId);
       allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
-    // Registration collection: PII protected — public can only create validated applications; only authenticated admins can read/update/delete
+    match /website_popups/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create, update, delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /social_posts/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create, update, delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /social_feed_configs/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create, update, delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /faqs/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create, update, delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /news_releases/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create, update, delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /bootcamp_configs/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create, update, delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /volunteers/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create, update, delete: if isAdmin() && isValidId(docId);
+    }
+
+    // Registration collection: PII protected — public can only create validated applications; only admins can read/update/delete
     match /registrations/{docId} {
       allow get, list: if isAdmin();
       allow create: if isValidId(docId) && (isAdmin() || isValidRegistrationCreate(docId));
       allow update, delete: if isAdmin() && isValidId(docId);
     }
 
+    // PII & public submission collections: write-only for public visitors, read/manage strictly Admin-only
     match /checkins/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(docId) && request.resource.data.keys().size() <= 20;
     }
 
     match /newsletter/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(docId)
+        && request.resource.data.email is string
+        && request.resource.data.email.size() >= 5
+        && request.resource.data.email.size() <= 200
+        && request.resource.data.keys().size() <= 15;
     }
 
     match /contact_messages/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /users/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update: if isValidId(docId)
-        && !('password' in request.resource.data);
-      allow delete: if isValidId(docId);
-    }
-
-    match /audit_logs/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /email_logs/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /notifications/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /course_enrollments/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /course_payments/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /lesson_progress/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /quiz_attempts/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /website_popups/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /social_posts/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /social_feed_configs/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /faqs/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /news_releases/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(docId) && request.resource.data.keys().size() <= 20;
     }
 
     match /donations/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(docId) && request.resource.data.keys().size() <= 25;
     }
 
     match /portal_applications/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    match /bootcamp_configs/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(docId) && request.resource.data.keys().size() <= 30;
     }
 
     match /teen_bootcamp_registrations/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(docId) && request.resource.data.keys().size() <= 30;
     }
 
+    match /notifications/{docId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(docId) && request.resource.data.keys().size() <= 15;
+    }
+
+    match /email_logs/{docId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(docId) && request.resource.data.keys().size() <= 20;
+    }
+
+    match /audit_logs/{docId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isAdmin() && isValidId(docId);
+    }
+
+    // Platform users: PII isolated to owner or Admin; role escalation & plaintext passwords blocked
+    match /users/{docId} {
+      allow get: if isAdmin() || (request.auth != null && request.auth.uid == docId);
+      allow list: if isAdmin();
+      allow create: if isValidId(docId)
+        && !('password' in request.resource.data)
+        && (
+          isAdmin()
+          || (
+            request.auth != null
+            && request.auth.uid == docId
+            && (!('role' in request.resource.data) || request.resource.data.role in ['student', 'Student', 'Public User', 'member'])
+          )
+        );
+      allow update: if isValidId(docId)
+        && !('password' in request.resource.data)
+        && (
+          isAdmin()
+          || (
+            request.auth != null
+            && request.auth.uid == docId
+            && (!('role' in request.resource.data) || request.resource.data.role == resource.data.role)
+          )
+        );
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // LMS student records: scoped strictly to record owner or Admin
+    match /course_enrollments/{docId} {
+      allow get: if isAdmin()
+        || (isSignedIn() && resource.data.userEmail is string && resource.data.userEmail.lower() == request.auth.token.email.lower());
+      allow list: if isAdmin()
+        || (isSignedIn() && (resource.data.userEmail == request.auth.token.email || resource.data.userEmail == request.auth.token.email.lower()));
+      allow create: if isValidId(docId)
+        && (isAdmin() || (isSignedIn() && request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 200 && request.resource.data.userEmail.lower() == request.auth.token.email.lower()));
+      allow update: if isValidId(docId)
+        && (isAdmin() || (isSignedIn() && resource.data.userEmail is string && resource.data.userEmail.lower() == request.auth.token.email.lower() && request.resource.data.userEmail == resource.data.userEmail));
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /course_payments/{docId} {
+      allow get: if isAdmin()
+        || (isSignedIn() && resource.data.userEmail is string && resource.data.userEmail.lower() == request.auth.token.email.lower());
+      allow list: if isAdmin()
+        || (isSignedIn() && (resource.data.userEmail == request.auth.token.email || resource.data.userEmail == request.auth.token.email.lower()));
+      allow create: if isValidId(docId)
+        && (isAdmin() || (isSignedIn() && request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 200 && request.resource.data.userEmail.lower() == request.auth.token.email.lower()));
+      allow update: if isAdmin() && isValidId(docId);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /lesson_progress/{docId} {
+      allow get: if isAdmin()
+        || (isSignedIn() && resource.data.userEmail is string && resource.data.userEmail.lower() == request.auth.token.email.lower());
+      allow list: if isAdmin()
+        || (isSignedIn() && (resource.data.userEmail == request.auth.token.email || resource.data.userEmail == request.auth.token.email.lower()));
+      allow create, update: if isValidId(docId)
+        && (isAdmin() || (isSignedIn() && request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 200 && request.resource.data.userEmail.lower() == request.auth.token.email.lower()));
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /quiz_attempts/{docId} {
+      allow get: if isAdmin()
+        || (isSignedIn() && resource.data.userEmail is string && resource.data.userEmail.lower() == request.auth.token.email.lower());
+      allow list: if isAdmin()
+        || (isSignedIn() && (resource.data.userEmail == request.auth.token.email || resource.data.userEmail == request.auth.token.email.lower()));
+      allow create: if isValidId(docId)
+        && (isAdmin() || (isSignedIn() && request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 200 && request.resource.data.userEmail.lower() == request.auth.token.email.lower()));
+      allow update, delete: if isAdmin() && isValidId(docId);
+    }
+
+    // Live chat: collection listing and deletion strictly Admin-only; visitors can only access their specific session ID
     match /chat_conversations/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
+      allow list, delete: if isAdmin();
+      allow get, create, update: if isValidId(docId);
 
-    match /volunteers/{docId} {
-      allow get: if isValidId(docId);
-      allow list: if true;
-      allow create, update, delete: if isValidId(docId);
+      match /messages/{msgId} {
+        allow get, list, create: if isValidId(docId) && isValidId(msgId);
+        allow update, delete: if isAdmin();
+      }
     }
   }
 }
-

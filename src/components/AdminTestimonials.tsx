@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { getSafeErrorMessage } from "../lib/errorMask";
 import { 
   getTestimonials, saveTestimonial, deleteTestimonial, PlatformTestimonial 
 } from "../lib/db";
@@ -112,17 +113,17 @@ export default function AdminTestimonials({ hasWriteAccess, onLogAction }: Admin
       // Save to Supabase
       const supaRes = await saveTestimonialToSupabase(testimonialData);
       if (!supaRes.success) {
-        setErrorMessage(`Failed saving to Supabase: ${supaRes.error}`);
-        onLogAction(`❌ [TESTIMONIALS ERROR] Supabase error: ${supaRes.error}`);
+        const safeErr = getSafeErrorMessage(supaRes.error, "Unable to save testimonial right now.");
+        setErrorMessage(safeErr);
+        onLogAction(`❌ [TESTIMONIALS ERROR] ${safeErr}`);
       } else {
-        setFeedback(editingTestimonial ? "Testimonial updated in Supabase successfully!" : "New testimonial created in Supabase successfully!");
-        onLogAction(`⭐ [TESTIMONIALS] ${editingTestimonial ? "Updated" : "Created"} reviewer in Supabase: ${testimonialData.name}.`);
+        setFeedback(editingTestimonial ? "Testimonial updated successfully!" : "New testimonial created successfully!");
+        onLogAction(`⭐ [TESTIMONIALS] ${editingTestimonial ? "Updated" : "Created"} reviewer: ${testimonialData.name}.`);
         setTimeout(() => setFeedback(""), 3500);
       }
       setIsModalOpen(false);
     } catch (err: any) {
-      console.error(err);
-      setErrorMessage(err.message || "Failed saving testimonial");
+      setErrorMessage(getSafeErrorMessage(err, "Unable to save testimonial right now. Please try again."));
     }
   };
 
@@ -175,15 +176,15 @@ export default function AdminTestimonials({ hasWriteAccess, onLogAction }: Admin
         setTestimonials(prev => prev.filter(t => t.id !== id));
         const supaRes = await deleteTestimonialFromSupabase(id);
         if (!supaRes.success) {
-          setErrorMessage(`Supabase delete error: ${supaRes.error}`);
+          setErrorMessage(getSafeErrorMessage(supaRes.error, "Unable to delete testimonial right now."));
         } else {
-          setFeedback(`Testimonial from ${name} removed from Supabase.`);
+          setFeedback(`Testimonial from ${name} removed.`);
           setTimeout(() => setFeedback(""), 3000);
         }
         onLogAction(`🗑️ [TESTIMONIALS] Removed testimonial reviewer row: ${name}`);
       } catch (e: any) {
         console.error(e);
-        setErrorMessage(e.message || "Failed deleting testimonial");
+        setErrorMessage(getSafeErrorMessage(e, "Failed deleting testimonial."));
       }
     }
   };

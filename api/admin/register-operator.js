@@ -1,6 +1,19 @@
 import crypto from "crypto";
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { initializeFirestore, doc, setDoc } from "firebase/firestore";
+import {
+  ANCHOR_SUPER_ADMINS,
+  applyApiSecurityHeaders,
+  deleteFirestoreDocRest,
+  extractBearerToken,
+  extractFirebaseIdToken,
+  readLocalAdminOpsStore,
+  safeJsonParseBody,
+  sendMaskedError,
+  upsertFirestoreDocRest,
+  verifyAdminSessionToken,
+  writeLocalAdminOpsStore
+} from "../_security.js";
 
 const FIREBASE_CONFIG = {
   projectId: "rightmind-african-hub",
@@ -28,131 +41,156 @@ function getServerFirestore() {
   }
 }
 
-const ANCHOR_SUPER_ADMINS = new Set([
-  "olosundelouis@gmail.com"
-]);
-
-const ADMIN_TOKEN_SECRET =
-  process.env.ADMIN_SESSION_SECRET ||
-  process.env.ADMIN_TOKEN_SECRET ||
-  crypto.createHash("sha256").update("rma-hub-sovereign-hmac-key-2026").digest("hex");
-
 function hashPasswordScrypt(password, saltHex) {
   const salt = saltHex || crypto.randomBytes(16).toString("hex");
   const hash = crypto.scryptSync(password, salt, 64).toString("hex");
   return { salt, hash };
 }
 
-function verifyToken(token) {
-  if (!token || typeof token !== "string" || !token.includes(".")) {
-    return { valid: false };
-  }
-  const [payload, signature] = token.split(".");
-  if (!payload || !signature) return { valid: false };
-
-  const expectedHmacSig = crypto.createHmac("sha256", ADMIN_TOKEN_SECRET).update(payload).digest("base64url");
-  const expectedClientSig = crypto
-    .createHash("sha256")
-    .update(`rma_sovereign_salt_2026_v1:${payload}`)
-    .digest("hex")
-    .slice(0, 43);
-
-  const sigBuf = Buffer.from(signature);
-  const hmacBuf = Buffer.from(expectedHmacSig);
-  const clientBuf = Buffer.from(expectedClientSig);
-
-  const matchesHmac = sigBuf.length === hmacBuf.length && crypto.timingSafeEqual(sigBuf, hmacBuf);
-  const matchesClient = sigBuf.length === clientBuf.length && crypto.timingSafeEqual(sigBuf, clientBuf);
-
-  if (!matchesHmac && !matchesClient) {
-    return { valid: false };
-  }
-
-  try {
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf-8"));
-    if (!decoded.expiresAt || Date.now() > decoded.expiresAt) {
-      return { valid: false };
-    }
-    return {
-      valid: true,
-      email: decoded.email,
-      role: decoded.role
-    };
-  } catch {
-    return { valid: false };
-  }
-}
-
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  applyApiSecurityHeaders(req, res, "POST, OPTIONS");
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed." });
+    return sendMaskedError(res, 405, "Request method not allowed.");
   }
 
   try {
-    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
-    const authHeader = req.headers.authorization || "";
-    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : body.token;
-    const session = verifyToken(token);
+    const body = safeJsonParseBody(req.body);
+    if (!body) {
+      return sendMaskedError(res, 400, "Invalid request format.");
+    }
+
+    const token = extractBearerToken(req, body);
+    const session = verifyAdminSessionToken(token);
 
     const isSuperAdmin =
       session.valid &&
-      (session.role === "Super Admin" || (session.email && ANCHOR_SUPER_ADMINS.has(session.email)));
+      session.email &&
+      ANCHOR_SUPER_ADMINS.has(session.email);
 
     if (!isSuperAdmin) {
-      return res.status(403).json({
-        error: "Access Denied: Only the System Owner (Super Admin) can create or modify Admin accounts."
-      });
+      return sendMaskedError(res, 403, "Access denied.");
     }
 
+    const fbIdToken = extractFirebaseIdToken(req, body);
+    const action = typeof body.action === "string" ? body.action.trim().toLowerCase() : "upsert";
     const targetEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    const targetFullName = typeof body.fullName === "string" ? body.fullName.trim() : targetEmail.split("@")[0];
-    const targetPassword = typeof body.password === "string" ? body.password.trim() : "";
-    const targetRole = typeof body.role === "string" ? body.role : "Admin";
-    const allowedTabs = Array.isArray(body.allowedTabs) ? body.allowedTabs : undefined;
-    const canWrite = typeof body.canWrite === "boolean" ? body.canWrite : true;
 
-    if (!targetEmail || targetPassword.length < 6) {
-      return res.status(400).json({ error: "Valid email and password (6+ chars) are required." });
+    if (!targetEmail || !targetEmail.includes("@")) {
+      return sendMaskedError(res, 400, "Please provide a valid email address.");
     }
 
-    const { salt, hash } = hashPasswordScrypt(targetPassword);
-    const passwordDigest = crypto
-      .createHash("sha256")
-      .update(`rma_sovereign_salt_2026_v1:${targetPassword}`)
-      .digest("hex");
-    const finalRole = ANCHOR_SUPER_ADMINS.has(targetEmail) ? "Super Admin" : targetRole;
+    const store = readLocalAdminOpsStore();
 
-    const db = getServerFirestore();
-    if (db) {
-      try {
-        await setDoc(
-          doc(db, "admins", targetEmail),
-          {
-            email: targetEmail,
-            fullName: targetFullName,
-            passwordSalt: salt,
-            passwordHash: hash,
-            passwordDigest,
-            role: finalRole,
-            allowedTabs,
-            canWrite,
-            status: "Active",
-            createdBy: session.email || "olosundelouis@gmail.com",
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          },
-          { merge: true }
+    if (action === "delete") {
+      if (ANCHOR_SUPER_ADMINS.has(targetEmail)) {
+        return sendMaskedError(res, 403, "Cannot remove System Owner account.");
+      }
+      delete store[targetEmail];
+      writeLocalAdminOpsStore(store);
+      if (fbIdToken) {
+        await deleteFirestoreDocRest(
+          FIREBASE_CONFIG.projectId,
+          FIREBASE_CONFIG.firestoreDatabaseId,
+          "admins",
+          targetEmail,
+          fbIdToken
         );
-      } catch (e) {
-        console.warn("[Vercel Register Operator] Firestore write warning:", e?.message || e);
+      }
+      return res.status(200).json({ success: true, email: targetEmail, deleted: true });
+    }
+
+    const existing = store[targetEmail] || {};
+    const targetFullName =
+      typeof body.fullName === "string" && body.fullName.trim()
+        ? body.fullName.trim().slice(0, 120)
+        : existing.fullName || targetEmail.split("@")[0];
+    const targetTeamRole =
+      typeof body.teamRole === "string" ? body.teamRole.trim().slice(0, 120) : existing.teamRole;
+    const targetPassword = typeof body.password === "string" ? body.password.trim() : "";
+    const targetRole =
+      typeof body.role === "string" && ["Admin", "Editor", "Viewer (Read Only)"].includes(body.role)
+        ? body.role
+        : existing.role || "Admin";
+    const allowedTabs = Array.isArray(body.allowedTabs)
+      ? body.allowedTabs.filter((t) => typeof t === "string").slice(0, 50)
+      : existing.allowedTabs;
+    const canWrite =
+      typeof body.canWrite === "boolean"
+        ? body.canWrite
+        : typeof existing.canWrite === "boolean"
+        ? existing.canWrite
+        : true;
+    const status =
+      body.status === "Suspended" || body.status === "Active"
+        ? body.status
+        : existing.status || "Active";
+
+    if (!existing.passwordHash && !existing.passwordDigest && targetPassword.length < 6) {
+      return sendMaskedError(res, 400, "Please provide a valid email address and password (6+ chars).");
+    }
+    if (targetPassword && targetPassword.length < 6) {
+      return sendMaskedError(res, 400, "Password must be at least 6 characters long.");
+    }
+
+    let passwordSalt = existing.passwordSalt;
+    let passwordHash = existing.passwordHash;
+    let passwordDigest = existing.passwordDigest;
+
+    if (targetPassword) {
+      const scrypted = hashPasswordScrypt(targetPassword);
+      passwordSalt = scrypted.salt;
+      passwordHash = scrypted.hash;
+      passwordDigest = crypto
+        .createHash("sha256")
+        .update(`rma_sovereign_salt_2026_v1:${targetPassword}`)
+        .digest("hex");
+    }
+
+    const finalRole = ANCHOR_SUPER_ADMINS.has(targetEmail) ? "Super Admin" : targetRole;
+    const nowIso = new Date().toISOString();
+
+    const recordPayload = {
+      email: targetEmail,
+      fullName: targetFullName,
+      ...(targetTeamRole ? { teamRole: targetTeamRole } : {}),
+      ...(passwordSalt ? { passwordSalt } : {}),
+      ...(passwordHash ? { passwordHash } : {}),
+      ...(passwordDigest ? { passwordDigest } : {}),
+      role: finalRole,
+      ...(Array.isArray(allowedTabs) ? { allowedTabs } : {}),
+      canWrite,
+      status,
+      createdBy: existing.createdBy || session.email,
+      createdAt: existing.createdAt || nowIso,
+      updatedAt: nowIso
+    };
+
+    store[targetEmail] = recordPayload;
+    writeLocalAdminOpsStore(store);
+
+    let firestoreSynced = false;
+    if (fbIdToken) {
+      firestoreSynced = await upsertFirestoreDocRest(
+        FIREBASE_CONFIG.projectId,
+        FIREBASE_CONFIG.firestoreDatabaseId,
+        "admins",
+        targetEmail,
+        recordPayload,
+        fbIdToken
+      );
+    }
+
+    if (!firestoreSynced) {
+      const db = getServerFirestore();
+      if (db) {
+        try {
+          await setDoc(doc(db, "admins", targetEmail), recordPayload, { merge: true });
+        } catch {}
       }
     }
 
@@ -161,9 +199,10 @@ export default async function handler(req, res) {
       email: targetEmail,
       role: finalRole,
       allowedTabs,
-      canWrite
+      canWrite,
+      status
     });
   } catch (err) {
-    return res.status(500).json({ error: "Failed to register operator." });
+    return sendMaskedError(res, 500, "Unable to save administrator account right now.", "RegisterOperator", err);
   }
 }

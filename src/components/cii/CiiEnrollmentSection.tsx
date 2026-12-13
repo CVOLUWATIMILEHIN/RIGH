@@ -4,6 +4,7 @@
  */
 
 import React, { useState } from "react";
+import { getSafeErrorMessage } from "../../lib/errorMask";
 import { 
   FileText, 
   Sparkles, 
@@ -23,6 +24,7 @@ import {
   Registration,
   RegistrationSyncError
 } from "../../lib/db";
+import { processPaymentEvidenceFile } from "../../lib/imageCompressor";
 
 interface CiiEnrollmentSectionProps {
   selectedPlan: "waitlist" | "free" | "growth" | "impact";
@@ -103,65 +105,20 @@ export default function CiiEnrollmentSection({
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      if (file.size <= 300 * 1024) {
-        setReceiptFile(file);
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          if (event.target?.result) {
-            setReceiptBase64(event.target.result as string);
-          }
-        };
-        reader.readAsDataURL(file);
-        setSubmitError("");
-        return;
-      }
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
 
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const img = new Image();
-        img.onload = () => {
-          const MAX_WIDTH = 800;
-          const MAX_HEIGHT = 800;
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          const canvas = document.createElement("canvas");
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, width, height);
-            const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
-            setReceiptBase64(dataUrl);
-            setReceiptFile(file);
-            setSubmitError("");
-          } else {
-            setReceiptFile(file);
-            setReceiptBase64(event.target?.result as string);
-          }
-        };
-        img.onerror = () => {
-          setReceiptFile(file);
-          setReceiptBase64(event.target?.result as string);
-        };
-        img.src = event.target?.result as string;
-      };
-      reader.readAsDataURL(file);
+    try {
+      const processed = await processPaymentEvidenceFile(file);
+      setReceiptBase64(processed.receiptUrl);
+      setReceiptFile(file);
+      setSubmitError("");
+    } catch (err: any) {
+      setReceiptFile(null);
+      setReceiptBase64("");
+      setSubmitError(err?.message || "Please upload an image or PDF evidence of payment (max 5MB).");
     }
   };
 
@@ -227,24 +184,12 @@ export default function CiiEnrollmentSection({
       if (err instanceof RegistrationSyncError || err?.isPendingSync) {
         setPendingSyncRegistration(err.registration || null);
         setSubmitError(
-          err.message ||
-            "Your registration could not be confirmed in the cloud database yet. It has been saved locally as Pending Sync."
+          "Your registration could not be confirmed in the cloud right now. It has been saved locally on this device so you can retry syncing shortly."
         );
       } else {
-        let friendlyError = "There was a problem submitting your application. Please try again.";
-        if (err?.message) {
-          try {
-            if (err.message.trim().startsWith("{")) {
-              const parsed = JSON.parse(err.message);
-              if (parsed.error) friendlyError = parsed.error;
-            } else {
-              friendlyError = err.message;
-            }
-          } catch {
-            friendlyError = err.message;
-          }
-        }
-        setSubmitError(friendlyError);
+        setSubmitError(
+          getSafeErrorMessage(err, "There was a problem submitting your application. Please try again.")
+        );
       }
       setIsSubmitted(false);
     } finally {
@@ -276,7 +221,7 @@ export default function CiiEnrollmentSection({
       }
     } catch (err: any) {
       setSubmitError(
-        `Retry sync failed (${err?.message || "network unreachable"}). Your application (Ref ${pendingSyncRegistration.referenceNumber}) remains safely stored as Pending Sync.`
+        `Retry sync failed (${getSafeErrorMessage(err, "network unreachable")}). Your application (Ref ${pendingSyncRegistration.referenceNumber}) remains safely stored as Pending Sync.`
       );
     } finally {
       setIsRetryingSync(false);
@@ -712,12 +657,12 @@ export default function CiiEnrollmentSection({
 
                         <div className="space-y-1">
                           <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                            UPLOAD PAYMENT RECEIPT SCREENSHOT *
+                            UPLOAD PAYMENT EVIDENCE (IMAGE OR PDF, MAX 5MB) *
                           </label>
                           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                             <input
                               type="file"
-                              accept="image/*"
+                              accept="image/*,application/pdf"
                               id="receipt-upload"
                               className="hidden"
                               onChange={handleFileChange}
@@ -727,10 +672,10 @@ export default function CiiEnrollmentSection({
                               className="cursor-pointer bg-white border border-slate-200 hover:border-slate-400 transition-colors text-xs font-bold px-4 py-2.5 rounded-lg text-slate-700 flex items-center justify-center gap-2 uppercase shrink-0"
                             >
                               <Upload size={14} />
-                              {receiptFile ? "Change Screenshot" : "Choose Image File"}
+                              {receiptFile ? "Change File" : "Choose Image or PDF"}
                             </label>
                             <span className="text-xs text-slate-500 font-mono truncate">
-                              {receiptFile ? receiptFile.name : "Screenshots, JPG, PNG allowed (Max 5MB)"}
+                              {receiptFile ? receiptFile.name : "Images (JPG, PNG, WEBP) or PDF allowed (Max 5MB)"}
                             </span>
                           </div>
                         </div>

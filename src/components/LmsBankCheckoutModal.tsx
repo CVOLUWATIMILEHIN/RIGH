@@ -25,6 +25,7 @@ import {
   LMSCourseEnrollment, 
   LMSCoursePayment 
 } from "../lib/db";
+import { getSafeErrorMessage } from "../lib/errorMask";
 
 interface LmsBankCheckoutModalProps {
   isOpen: boolean;
@@ -216,7 +217,7 @@ export default function LmsBankCheckoutModal({
       onSuccess(newEnrollment, newPayment);
       setStep("success");
     } catch (err: any) {
-      setUploadError(err?.message || "Failed to submit bank transfer receipt. Please try again.");
+      setUploadError(getSafeErrorMessage(err, "Failed to submit bank transfer receipt. Please try again."));
     } finally {
       setSubmitting(false);
     }

@@ -27,6 +27,7 @@ import {
 import LmsBankCheckoutModal from "../LmsBankCheckoutModal";
 import { PageContainer } from "../PageContainer";
 import { D3ProgressTracker } from "../D3ProgressTracker";
+import { getSafeErrorMessage } from "../../lib/errorMask";
 
 // Global standard categories list
 const COURSE_CATEGORIES = [
@@ -82,11 +83,13 @@ export default function CoursesView({ currentView, setView, onOpenJoin }: Course
   // Active student logged-in simulation (or current Firebase user)
   const [studentEmail, setStudentEmail] = useState<string>(() => {
     if (typeof window !== "undefined") {
+      const savedStudent = localStorage.getItem("rma_student_email");
+      if (savedStudent) return savedStudent;
       const savedAdmin = localStorage.getItem("rma_current_logged_in_user");
       if (savedAdmin) {
         try {
           const parsed = JSON.parse(savedAdmin);
-          return parsed.email || "olosundelouis@gmail.com";
+          return parsed.email || parsed.username || "olosundelouis@gmail.com";
         } catch {
           return "olosundelouis@gmail.com";
         }
@@ -173,7 +176,7 @@ export default function CoursesView({ currentView, setView, onOpenJoin }: Course
       const [courseList, activeEnrollments, pays, certs, hubSettings] = await Promise.all([
         getCourses().catch(() => DEFAULT_LMS_COURSES),
         getCourseEnrollments(studentEmail).catch(() => []),
-        getCoursePayments().catch(() => []),
+        getCoursePayments(studentEmail).catch(() => []),
         getCourseCertificates().catch(() => []),
         getPaymentHubSettings().catch(() => null)
       ]);
@@ -311,8 +314,7 @@ export default function CoursesView({ currentView, setView, onOpenJoin }: Course
       setCheckoutStep("success");
       showNotification(`Manual bank transfer submission received, awaiting audit!`, "success");
     } catch (e: any) {
-      console.error(e);
-      setPaymentError(e.message || "Failed to submit bank transfer details.");
+      setPaymentError(getSafeErrorMessage(e, "Failed to submit bank transfer details."));
       setCheckoutStep("bank_transfer");
     }
   };
@@ -376,8 +378,8 @@ export default function CoursesView({ currentView, setView, onOpenJoin }: Course
       });
 
       if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.error || "Payment verification declined by system proxy.");
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(getSafeErrorMessage(errData?.error, "Payment verification could not be completed."));
       }
 
       await response.json();
@@ -431,8 +433,7 @@ export default function CoursesView({ currentView, setView, onOpenJoin }: Course
       setCheckoutStep("success");
       showNotification(`Successfully unlocked course: ${checkoutCourse.title}!`, "success");
     } catch (e: any) {
-      console.error(e);
-      setPaymentError(e.message || "Failed to establish validation hook with Paystack API.");
+      setPaymentError(getSafeErrorMessage(e, "Unable to complete payment verification right now. Please try again."));
       setCheckoutStep("form");
     }
   };

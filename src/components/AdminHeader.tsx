@@ -1,15 +1,11 @@
 import React, { useState, useRef, useEffect } from "react";
 import { 
-  Bell, 
   Search, 
   Plus, 
   Menu, 
   UserPlus, 
   Calendar, 
-  Megaphone, 
-  Terminal,
   Volume2,
-  RefreshCw,
   Lock
 } from "lucide-react";
 import { getAdminWelcomeName } from "../lib/db";
@@ -23,7 +19,6 @@ interface AdminHeaderProps {
   onQuickCreateMember: () => void;
   onQuickCreateEvent: () => void;
   onQuickCreateAnnouncement: () => void;
-  onToggleTerminal: () => void;
   onOpenChangePasswordModal?: () => void;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
@@ -38,43 +33,12 @@ export default function AdminHeader({
   onQuickCreateMember,
   onQuickCreateEvent,
   onQuickCreateAnnouncement,
-  onToggleTerminal,
   onOpenChangePasswordModal,
   searchQuery,
   setSearchQuery
 }: AdminHeaderProps) {
   const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const [pendingSyncCount, setPendingSyncCount] = useState(0);
-  const [isSyncingState, setIsSyncingState] = useState(false);
-
-  const updateSyncStatus = () => {
-    try {
-      const queueData = localStorage.getItem("rma_offline_sync_queue");
-      const queueList = queueData ? JSON.parse(queueData) : [];
-      setPendingSyncCount(queueList.length);
-      setIsSyncingState(!!(window as any).__rma_is_syncing);
-    } catch (e) {
-      console.warn("Error checking sync queue count:", e);
-    }
-  };
-
-  useEffect(() => {
-    updateSyncStatus();
-    
-    // Listen to custom local storage/socket/dispatch sync events
-    window.addEventListener("rma_registration_submitted", updateSyncStatus);
-    window.addEventListener("rma_checkin_updated", updateSyncStatus);
-    window.addEventListener("storage", updateSyncStatus);
-    
-    const interval = setInterval(updateSyncStatus, 4000);
-    return () => {
-      window.removeEventListener("rma_registration_submitted", updateSyncStatus);
-      window.removeEventListener("rma_checkin_updated", updateSyncStatus);
-      window.removeEventListener("storage", updateSyncStatus);
-      clearInterval(interval);
-    };
-  }, []);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -92,6 +56,7 @@ export default function AdminHeader({
       case "dashboard": return "OPERATIONAL OVERVIEW";
       case "reg-cii": return "CII REGISTRATION MANAGEMENT";
       case "reg-rma": return "RMA REGISTRATION MANAGEMENT";
+      case "reg-g3": return "G3 SUMMIT 2026/2027 REGISTRY";
       case "visitors-live": return "LIVE VISITOR MONITORING";
       case "visitors-analytics": return "WEBSITE TRAFFIC ANALYTICS";
       case "user-management": return "PLATFORM MEMBER ROSTER";
@@ -109,6 +74,7 @@ export default function AdminHeader({
       case "dashboard": return "Dashboards";
       case "reg-cii": return "CII Registrations";
       case "reg-rma": return "RMA Operations";
+      case "reg-g3": return "G3 Summit";
       case "visitors-live": return "Telemetry Stream";
       case "visitors-analytics": return "Traffic Visualizers";
       case "user-management": return "Users";
@@ -160,57 +126,8 @@ export default function AdminHeader({
         </div>
       </div>
 
-      {/* Right section: Quick Create + Toggles + User Avatar */}
+      {/* Right section: Quick Create + Account Actions */}
       <div className="flex items-center gap-3.5">
-        
-        {/* Dynamic Database Sync Indicator */}
-        <button
-          type="button"
-          onClick={async () => {
-            if (isSyncingState) return;
-            setIsSyncingState(true);
-            try {
-              const { autoSyncFirestore } = await import("../lib/db");
-              await autoSyncFirestore();
-            } catch (e) {
-              console.warn("Manual sync trigger error:", e);
-            } finally {
-              setIsSyncingState(false);
-              updateSyncStatus();
-            }
-          }}
-          disabled={isSyncingState}
-          title={pendingSyncCount > 0 ? `Upload ${pendingSyncCount} pending offline action(s)` : "All registrations and operations cloud-synced"}
-          className={`flex items-center gap-1.5 px-3 py-1 border rounded-xl cursor-pointer select-none transition-all duration-305 text-[10px] uppercase font-mono tracking-tight font-extrabold focus:outline-none ${
-            isSyncingState 
-              ? "bg-amber-50 text-amber-700 border-amber-200" 
-              : pendingSyncCount > 0 
-                ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 animate-pulse font-black" 
-                : "bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200"
-          }`}
-        >
-          <RefreshCw 
-            size={11} 
-            className={`stroke-[3.5] ${isSyncingState ? "animate-spin text-amber-600" : pendingSyncCount > 0 ? "text-rose-600" : "text-[#2ECC71]"}`} 
-          />
-          <span className="hidden xs:inline">
-            {isSyncingState 
-              ? "Syncing..." 
-              : pendingSyncCount > 0 
-                ? `${pendingSyncCount} pending` 
-                : "Cloud Synced"
-            }
-          </span>
-        </button>
-
-        {/* Terminal Toggle Button */}
-        <button
-          onClick={onToggleTerminal}
-          title="Terminal Telemetry"
-          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-50 rounded-xl transition-all cursor-pointer relative"
-        >
-          <Terminal size={16} />
-        </button>
 
         {/* Change Password Button */}
         {onOpenChangePasswordModal && (
@@ -294,10 +211,6 @@ export default function AdminHeader({
           className="hidden lg:flex items-center gap-2 px-3 py-1 bg-slate-50 border border-slate-200 rounded-xl"
           title={currentEmail ? `Logged in as ${currentEmail}` : "Right Minds Africa"}
         >
-          <span className="relative flex h-2 w-2 select-none">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#2ECC71]"></span>
-          </span>
           <span className="text-[10px] font-mono font-bold tracking-tight text-slate-700 truncate max-w-[160px]">
             {getAdminWelcomeName(currentEmail, currentAdminName)}
           </span>

@@ -6,6 +6,7 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { saveRegistration } from "../lib/db";
+import { getSafeErrorMessage } from "../lib/errorMask";
 import { PageContainer } from "./PageContainer";
 import { 
   ArrowLeft, 
@@ -118,7 +119,7 @@ export default function SeminarsPage({ onBack, onOpenJoin }: SeminarsPageProps) 
       });
       setIsSubmitted(true);
     } catch (err: any) {
-      setSubmitError(err?.message || "Something went wrong. Please check your network and try again.");
+      setSubmitError(getSafeErrorMessage(err, "Something went wrong. Please check your network and try again."));
     } finally {
       setIsSubmitting(false);
     }

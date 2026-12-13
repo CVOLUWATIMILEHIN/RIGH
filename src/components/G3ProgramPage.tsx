@@ -3,9 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { PageContainer } from "./PageContainer";
+import { G3SessionOneSummary } from "./G3SessionOneSummary";
+import { G3SessionTwoSummary } from "./G3SessionTwoSummary";
 import {
   ArrowLeft,
   ArrowRight,
@@ -39,9 +41,19 @@ import {
   Facebook,
   Linkedin,
   Instagram,
-  X
+  X,
+  Video,
+  Radio,
+  ShieldCheck
 } from "lucide-react";
-import { saveRegistration } from "../lib/db";
+import {
+  saveRegistration,
+  G3MeetConfig,
+  DEFAULT_G3_MEET_CONFIG,
+  getG3MeetConfig,
+  normalizeGoogleMeetUrl
+} from "../lib/db";
+import { getSafeErrorMessage } from "../lib/errorMask";
 import speakerPreciousFlyer from "../assets/images/g3_speaker_precious_okanume.png";
 import speakerSamuelFlyer from "../assets/images/g3_speaker_samuel_arise.png";
 import speakerVictoryFlyer from "../assets/images/g3_speaker_victory_onwuka.png";
@@ -145,12 +157,35 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
   const [googleFormSubmitted, setGoogleFormSubmitted] = useState<boolean>(false);
   const [showPostSubmitModal, setShowPostSubmitModal] = useState<boolean>(false);
   const [copiedWhatsapp, setCopiedWhatsapp] = useState<boolean>(false);
+  const [g3MeetConfig, setG3MeetConfig] = useState<G3MeetConfig>(DEFAULT_G3_MEET_CONFIG);
+  const [copiedMeetLink, setCopiedMeetLink] = useState<boolean>(false);
   const [activeFlyerModal, setActiveFlyerModal] = useState<{
     src: string;
     title: string;
     subtitle: string;
     downloadName: string;
   } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const syncMeetConfig = async () => {
+      try {
+        const cfg = await getG3MeetConfig();
+        if (active) setG3MeetConfig(cfg);
+      } catch {}
+    };
+    syncMeetConfig();
+    window.addEventListener("rma_g3_meet_updated", syncMeetConfig);
+    window.addEventListener("storage", syncMeetConfig);
+    return () => {
+      active = false;
+      window.removeEventListener("rma_g3_meet_updated", syncMeetConfig);
+      window.removeEventListener("storage", syncMeetConfig);
+    };
+  }, []);
+
+  const activeMeetUrl = normalizeGoogleMeetUrl(g3MeetConfig.meetUrl || "");
+  const activeMeetCode = activeMeetUrl.match(/meet\.google\.com\/([a-z0-9-]+)/i)?.[1] || "";
 
   const openMainFlyerModal = () =>
     setActiveFlyerModal({
@@ -190,6 +225,14 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
     }
   };
 
+  const handleCopyMeetLink = () => {
+    if (typeof window !== "undefined" && activeMeetUrl) {
+      navigator.clipboard.writeText(activeMeetUrl);
+      setCopiedMeetLink(true);
+      setTimeout(() => setCopiedMeetLink(false), 2500);
+    }
+  };
+
   const handleGoogleFormQuickConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     setGfError(null);
@@ -226,7 +269,7 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
         role: gfRole
       });
     } catch (err: any) {
-      setGfError(err?.message || "Failed to send confirmation email. Please try again.");
+      setGfError(getSafeErrorMessage(err, "Failed to send confirmation email. Please try again."));
     } finally {
       setGfSending(false);
     }
@@ -415,6 +458,15 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
     }
   };
 
+  const scrollToLiveRoom = () => {
+    const el = document.getElementById("g3-live-room");
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      scrollToRegister();
+    }
+  };
+
   return (
     <div className="bg-white min-h-screen text-slate-900 font-sans pt-24 pb-20">
       {/* 1. HERO SECTION */}
@@ -474,6 +526,36 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                   <span>Register for G3 Summit</span>
                   <ArrowRight size={16} />
                 </motion.button>
+                {g3MeetConfig.enabled && (
+                  <button
+                    type="button"
+                    onClick={scrollToLiveRoom}
+                    className={`inline-flex items-center justify-center gap-2 px-6 py-3.5 font-bold text-sm rounded-xl transition-all cursor-pointer border ${
+                      g3MeetConfig.status === "live" && activeMeetUrl
+                        ? "bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-md shadow-emerald-600/20"
+                        : "bg-[#0F2942] hover:bg-[#163a5c] text-white border-[#0F2942]"
+                    }`}
+                  >
+                    {g3MeetConfig.status === "live" && activeMeetUrl ? (
+                      <>
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-300 animate-ping" />
+                        <span>Live Now — Join Google Meet</span>
+                      </>
+                    ) : (
+                      <>
+                        <Video size={16} />
+                        <span>Summit Venue (Google Meet)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                <a
+                  href="#g3-session-1-summary"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-[#0F2942]/5 hover:bg-[#0F2942]/10 text-brand-blue border border-brand-blue/20 font-bold text-sm rounded-xl transition-all"
+                >
+                  <BookOpen size={16} />
+                  <span>Session 1 Summary</span>
+                </a>
                 <a
                   href="#g3-curriculum"
                   className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-white hover:bg-slate-50 text-brand-blue border border-slate-300 font-bold text-sm rounded-xl transition-all"
@@ -646,6 +728,193 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
           </div>
         </PageContainer>
       </section>
+
+      {/* VIRTUAL SUMMIT VENUE — LIVE ON GOOGLE MEET */}
+      {g3MeetConfig.enabled && (
+        <section id="g3-live-room" className="py-10 sm:py-12 bg-slate-50/70 border-b border-slate-200/80">
+          <PageContainer>
+            <div className="bg-gradient-to-br from-[#0F2942] via-[#133857] to-[#103D2E] text-white rounded-3xl p-6 sm:p-10 shadow-xl border border-emerald-400/25 relative overflow-hidden text-left">
+              <div className="absolute -top-20 -right-20 w-64 h-64 bg-emerald-400/10 rounded-full blur-3xl pointer-events-none" />
+              <div className="absolute -bottom-24 -left-16 w-64 h-64 bg-brand-orange/15 rounded-full blur-3xl pointer-events-none" />
+
+              <div className="relative z-10 space-y-6">
+                {/* Status Badges */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-widest font-mono border ${
+                        activeMeetUrl && g3MeetConfig.status === "live"
+                          ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/50"
+                          : activeMeetUrl
+                          ? "bg-amber-400/20 text-amber-200 border-amber-400/40"
+                          : "bg-white/10 text-slate-200 border-white/20"
+                      }`}
+                    >
+                      {activeMeetUrl && g3MeetConfig.status === "live" ? (
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      ) : (
+                        <Radio size={13} />
+                      )}
+                      <span>
+                        {activeMeetUrl && g3MeetConfig.status === "live"
+                          ? "LIVE NOW • GOOGLE MEET ROOM OPEN"
+                          : activeMeetUrl && g3MeetConfig.status === "standby"
+                          ? "STANDBY • VIRTUAL SUMMIT VENUE"
+                          : activeMeetUrl
+                          ? "VIRTUAL VENUE • GOOGLE MEET LINK READY"
+                          : "VIRTUAL VENUE • GOOGLE MEET LINK PUBLISHING SOON"}
+                      </span>
+                    </span>
+
+                    {activeMeetCode && (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-mono text-slate-200">
+                        <span>Meet Code:</span>
+                        <strong className="text-white">{activeMeetCode}</strong>
+                      </span>
+                    )}
+                  </div>
+
+                  <span className="text-[11px] font-mono text-emerald-200/80 uppercase tracking-wider">
+                    Official Summit Venue • Hosted on Google Meet
+                  </span>
+                </div>
+
+                {/* Main Content Grid */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
+                  <div className="lg:col-span-7 space-y-3">
+                    <h2 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-white leading-snug">
+                      {g3MeetConfig.sessionTitle || DEFAULT_G3_MEET_CONFIG.sessionTitle}
+                    </h2>
+                    <div className="inline-flex flex-wrap items-center gap-2 text-xs sm:text-sm font-semibold text-amber-300">
+                      <Calendar size={15} className="shrink-0" />
+                      <span>{g3MeetConfig.scheduleLabel || DEFAULT_G3_MEET_CONFIG.scheduleLabel}</span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-200 leading-relaxed max-w-2xl">
+                      {g3MeetConfig.instructions || DEFAULT_G3_MEET_CONFIG.instructions}
+                    </p>
+                  </div>
+
+                  <div className="lg:col-span-5 bg-white/10 backdrop-blur-xs border border-white/15 rounded-2xl p-5 space-y-3.5">
+                    {activeMeetUrl ? (
+                      <>
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300 font-mono block">
+                            Direct Google Meet Access
+                          </span>
+                          <p className="text-xs text-slate-200 break-all font-mono">
+                            {activeMeetUrl}
+                          </p>
+                        </div>
+
+                        <a
+                          href={activeMeetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full py-3.5 px-5 bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-black text-xs sm:text-sm uppercase tracking-wider rounded-xl shadow-lg inline-flex items-center justify-center gap-2 transition-all"
+                        >
+                          <Video size={17} />
+                          <span>Join Google Meet Session</span>
+                          <ExternalLink size={14} />
+                        </a>
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={handleCopyMeetLink}
+                            className="py-2.5 px-3 bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            {copiedMeetLink ? (
+                              <>
+                                <Check size={14} className="text-emerald-300" />
+                                <span>Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={14} />
+                                <span>Copy Link</span>
+                              </>
+                            )}
+                          </button>
+                          <a
+                            href={G3_WHATSAPP_GROUP_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="py-2.5 px-3 bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <MessageCircle size={14} className="text-[#25D366]" />
+                            <span>WhatsApp Group</span>
+                          </a>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex items-start gap-2.5">
+                          <Clock size={18} className="text-amber-300 shrink-0 mt-0.5" />
+                          <div className="space-y-1">
+                            <p className="text-xs sm:text-sm font-bold text-white">
+                              Google Meet Link Will Appear Here Before Session Start
+                            </p>
+                            <p className="text-xs text-slate-200/90 leading-relaxed">
+                              Register below so our team emails your personal Google Meet access link directly to your inbox as soon as the room opens.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={scrollToRegister}
+                            className="flex-1 py-2.5 px-4 bg-brand-orange hover:bg-orange-600 text-white font-black text-xs uppercase tracking-wider rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <span>Register Now</span>
+                            <ArrowRight size={14} />
+                          </button>
+                          <a
+                            href={G3_WHATSAPP_GROUP_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="py-2.5 px-4 bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <MessageCircle size={14} />
+                            <span>WhatsApp</span>
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Room Checklist Strip */}
+                <div className="pt-4 border-t border-white/15 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-200">
+                  <div className="flex items-center gap-2">
+                    <Clock size={14} className="text-amber-300 shrink-0" />
+                    <span>Join 5 minutes before 8:00 PM WAT to settle in</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck size={14} className="text-emerald-300 shrink-0" />
+                    <span>Keep your microphone muted upon entry into the room</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <MessageSquare size={14} className="text-sky-300 shrink-0" />
+                    <span>Participate in Q&amp;A via the Google Meet chat &amp; raise hand</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </PageContainer>
+        </section>
+      )}
+
+      {/* 1C. SESSION 1 OFFICIAL RECAP & EXECUTIVE SUMMARY (DEC 5, 2026) */}
+      <G3SessionOneSummary
+        whatsappGroupUrl={G3_WHATSAPP_GROUP_URL}
+        onJumpToRegister={scrollToRegister}
+      />
+
+      {/* 1D. SESSION 2 OFFICIAL RECAP & EXECUTIVE SUMMARY (MISS PRECIOUS OKANUME) */}
+      <G3SessionTwoSummary
+        whatsappGroupUrl={G3_WHATSAPP_GROUP_URL}
+        onJumpToRegister={scrollToRegister}
+      />
 
       {/* 2. THE THREE INTERCONNECTED DIMENSIONS (GOD • GROWTH • GOALS) */}
       <section className="py-16 sm:py-20 bg-white border-b border-slate-200/80">
@@ -1267,6 +1536,30 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                   Enter your name and email below so our automated system immediately sends your <strong>Official G3 Series 2026/2027 Confirmation Mail</strong> and invites you to our <strong>Official WhatsApp Community</strong>.
                 </p>
               </div>
+
+              {/* Live Google Meet Access (if published by Admin) */}
+              {g3MeetConfig.enabled && activeMeetUrl && (
+                <div className="p-4 bg-emerald-500/15 border border-emerald-400/40 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-300 font-bold block">
+                      Live Summit Venue (Google Meet):
+                    </span>
+                    <span className="text-xs text-emerald-100">
+                      {g3MeetConfig.scheduleLabel || "Saturday Live Session"}
+                    </span>
+                  </div>
+                  <a
+                    href={activeMeetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-5 py-3 bg-white hover:bg-slate-100 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-md inline-flex items-center justify-center gap-2 shrink-0"
+                  >
+                    <Video size={16} className="text-emerald-700" />
+                    <span>Join Google Meet</span>
+                    <ExternalLink size={13} />
+                  </a>
+                </div>
+              )}
 
               {/* Direct WhatsApp Community Button */}
               <div className="p-4 bg-white/10 border border-white/15 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">

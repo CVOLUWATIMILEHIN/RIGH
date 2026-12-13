@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect } from "react";
+import { getAdminAuthHeaders, getSafeErrorMessage } from "../lib/errorMask";
 import { 
   Users, 
   Search, 
@@ -262,13 +263,16 @@ export default function AdminUserManagement({
         if (formData.password.trim().length >= 6) {
           try {
             const { initializeApp, deleteApp, getApps } = await import("firebase/app");
-            const { getAuth, createUserWithEmailAndPassword, signOut: fbSignOut } = await import("firebase/auth");
+            const { getAuth, createUserWithEmailAndPassword, sendEmailVerification, signOut: fbSignOut } = await import("firebase/auth");
             const firebaseConfig = await getFirebaseConfig();
             const appName = "RMATempUserProvisionApp";
             const existingApp = getApps().find((a) => a.name === appName);
             const tempApp = existingApp || initializeApp(firebaseConfig, appName);
             const tempAuth = getAuth(tempApp);
-            await createUserWithEmailAndPassword(tempAuth, cleanEmail, formData.password.trim()).catch(() => null);
+            const cred = await createUserWithEmailAndPassword(tempAuth, cleanEmail, formData.password.trim()).catch(() => null);
+            if (cred?.user) {
+              await sendEmailVerification(cred.user).catch(() => null);
+            }
             await fbSignOut(tempAuth).catch(() => null);
             await deleteApp(tempApp).catch(() => null);
           } catch {}
@@ -325,7 +329,7 @@ export default function AdminUserManagement({
       await loadUsers();
     } catch (err: any) {
       setFormNotice({
-        text: err?.message || "Failed to save user account.",
+        text: getSafeErrorMessage(err, "Failed to save user account."),
         type: "error"
       });
     } finally {
@@ -419,9 +423,7 @@ export default function AdminUserManagement({
       const link = window.location.origin + "/?view=verify-email&email=" + encodeURIComponent(user.email) + "&uid=" + user.id;
       const res = await fetch("/api/email/trigger", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
+        headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           event: "EMAIL_VERIFICATION",
           payload: {
@@ -431,8 +433,8 @@ export default function AdminUserManagement({
           }
         })
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         setResendStatus({ id: user.id, success: true, message: "Verification link sent!" });
         onLogAction(`✉️ [USERS] Dispatched verification link to: ${user.email}`);
         
@@ -440,10 +442,10 @@ export default function AdminUserManagement({
           verificationSentAt: new Date().toISOString()
         }).catch(() => null);
       } else {
-        throw new Error(data.error || "Mail transmission failed");
+        throw new Error(getSafeErrorMessage(data?.error, "Unable to send verification email right now."));
       }
     } catch (err: any) {
-      setResendStatus({ id: user.id, success: false, message: err.message || "Failed to send." });
+      setResendStatus({ id: user.id, success: false, message: getSafeErrorMessage(err, "Unable to send verification email.") });
     }
     
     setTimeout(() => {

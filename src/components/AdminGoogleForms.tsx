@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { getSafeErrorMessage } from "../lib/errorMask";
 import { 
   ClipboardList, 
   RefreshCw, 
@@ -395,8 +396,7 @@ export default function AdminGoogleForms({ hasWriteAccess, onLogAction }: AdminG
       // Auto-fetch forms
       fetchForms(token);
     } catch (err: any) {
-      console.error("Auth failed:", err);
-      setFeedback({ text: err.message || "Google Authentication failed. Please accept required permissions.", type: "error" });
+      setFeedback({ text: getSafeErrorMessage(err, "Google Authentication failed. Please accept required permissions."), type: "error" });
     }
   };
 
@@ -496,8 +496,7 @@ export default function AdminGoogleForms({ hasWriteAccess, onLogAction }: AdminG
       await fetchForms(accessToken);
       handleSelectForm(created.formId);
     } catch (err: any) {
-      console.error("Create form failed:", err);
-      setFeedback({ text: err.message || "Could not create form. Try again.", type: "error" });
+      setFeedback({ text: getSafeErrorMessage(err, "Unable to create form right now. Please try again."), type: "error" });
     } finally {
       setIsCreatingForm(false);
     }

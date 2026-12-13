@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect } from "react";
 import { Registration } from "../lib/db";
+import { getAdminAuthHeaders } from "../lib/errorMask";
 import { 
   X, 
   Mail, 
@@ -361,13 +362,28 @@ export default function AdminCandidateDrawer({
 
                 {(registration.planType && registration.planType !== "free") && (
                   <div className="space-y-1.5 border-t border-slate-200/60 pt-2.5 text-xs">
-                    <span className="text-slate-400 font-bold block text-[9px] font-mono uppercase">Uploaded Screenshot Receipt:</span>
+                    <span className="text-slate-400 font-bold block text-[9px] font-mono uppercase">Uploaded Payment Evidence:</span>
                     {registration.paymentReceipt ? (
-                      <div className="border border-slate-200 rounded-xl overflow-hidden bg-white p-1">
-                        <img src={registration.paymentReceipt} alt="Receipt proof" className="w-full max-h-48 object-contain rounded-lg" />
-                      </div>
+                      registration.paymentReceipt.toLowerCase().startsWith("data:application/pdf") || registration.paymentReceipt.toLowerCase().endsWith(".pdf") ? (
+                        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white p-2 space-y-2">
+                          <iframe src={registration.paymentReceipt} title="PDF Receipt Proof" className="w-full h-48 rounded-lg border border-slate-100" />
+                          <a
+                            href={registration.paymentReceipt}
+                            download={`Receipt_${registration.referenceNumber || registration.id}.pdf`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#701A75] hover:underline"
+                          >
+                            Download / Open PDF Receipt
+                          </a>
+                        </div>
+                      ) : (
+                        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white p-1">
+                          <img src={registration.paymentReceipt} alt="Receipt proof" className="w-full max-h-48 object-contain rounded-lg" />
+                        </div>
+                      )
                     ) : (
-                      <p className="text-[10px] text-slate-400 italic">No screenshot receipt picture was attached.</p>
+                      <p className="text-[10px] text-slate-400 italic">No payment evidence file was attached.</p>
                     )}
 
                     {registration.paymentStatus !== "verified" && (
@@ -385,7 +401,7 @@ export default function AdminCandidateDrawer({
                           try {
                             fetch("/api/email/trigger", {
                               method: "POST",
-                              headers: { "Content-Type": "application/json" },
+                              headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
                               body: JSON.stringify({
                                 event: "PAYMENT_APPROVED",
                                 registrationId: registration.id,
@@ -394,7 +410,7 @@ export default function AdminCandidateDrawer({
                                   notes: updatedNotes
                                 }
                               })
-                            }).catch(err => console.error("Drawer confirm trigger error:", err));
+                            }).catch(() => null);
                           } catch (err) {}
                         }}
                         className="w-full mt-2 py-2 px-3 bg-emerald-650 hover:bg-emerald-700 text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"

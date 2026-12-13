@@ -63,6 +63,11 @@ export const VIEW_SEO_METADATA: Record<string, ViewSeoEntry> = {
     description:
       "Join the G3 Summit by Right Minds Africa Hub for holistic personal transformation, leadership networking, and actionable career strategies."
   },
+  "hangout-smd": {
+    title: "Hangout with SMD — Zaria Reboot 2027 | Right Minds Africa Hub",
+    description:
+      "Register for Hangout with SMD (Zaria Reboot 2027 Edition) hosted by Gracious-Esther (SoundMind-DOCTOR). Theme: Reflect • Reset • Refocus. Saturday, 9th January 2027 in Zaria, Nigeria."
+  },
   "initiatives-projects": {
     title: "Community Impact Projects | Right Minds Africa Hub",
     description:

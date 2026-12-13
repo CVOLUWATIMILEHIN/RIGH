@@ -35,6 +35,7 @@ export default function TeenBootcampRegistrationModal({ isOpen, onClose, config 
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [copiedBank, setCopiedBank] = useState(false);
+  const [formError, setFormError] = useState("");
 
   // Form State
   const [formData, setFormData] = useState({
@@ -67,9 +68,10 @@ export default function TeenBootcampRegistrationModal({ isOpen, onClose, config 
   const handleProceedToPayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.teenName || !formData.parentName || !formData.parentPhone || !formData.parentEmail) {
-      alert("Please fill in all required contact details.");
+      setFormError("Please fill in all required contact details.");
       return;
     }
+    setFormError("");
     setStep("payment");
   };
 
@@ -185,6 +187,13 @@ export default function TeenBootcampRegistrationModal({ isOpen, onClose, config 
                     Online seat reservation is temporarily deactivated while our registration system is being upgraded. To reserve a seat directly in the interim, please contact our administrative desk at <a href="tel:+2348039809016" className="underline font-bold">+234 803 980 9016</a> or reach out via WhatsApp.
                   </div>
                 </div>
+
+                {formError && (
+                  <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 rounded-2xl p-3.5 flex items-center gap-2.5 text-xs font-bold text-rose-800 dark:text-rose-200">
+                    <AlertCircle className="text-rose-600 dark:text-rose-400 shrink-0" size={16} />
+                    <span>{formError}</span>
+                  </div>
+                )}
 
                 {/* Section 1: Teenager Details */}
                 <div className="space-y-3">

@@ -40,7 +40,7 @@ interface DatatableViewProps {
   getProfileLabel: (type: string) => string;
   getProfileBadgeTheme: (type: string) => string;
   getStatusBadgeColor: (status: string) => string;
-  forceSegment?: "cii" | "rma";
+  forceSegment?: "cii" | "rma" | "g3";
 }
 
 export default function DatatableView({
@@ -90,7 +90,7 @@ export default function DatatableView({
           <div className="flex items-center gap-1.5 ">
             <Filter size={14} className="text-amber-500" />
             <h3 className="text-xs font-black uppercase text-slate-400 tracking-wider font-mono">
-              {forceSegment === "cii" ? "CII Portal Registry Filter" : forceSegment === "rma" ? "RMA Portal Registry Filter" : "Database Filter Controls"}
+              {forceSegment === "cii" ? "CII Portal Registry Filter" : forceSegment === "g3" ? "G3 Summit 2026/2027 Registry Filter" : forceSegment === "rma" ? "RMA Portal Registry Filter" : "Database Filter Controls"}
             </h3>
           </div>
 

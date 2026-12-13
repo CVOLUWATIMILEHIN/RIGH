@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { getSafeErrorMessage } from "../lib/errorMask";
 import { 
   FileText, 
   RotateCcw, 
@@ -597,7 +598,7 @@ export default function AdminCMS({ hasWriteAccess, onLogAction }: AdminCMSProps)
         onLogAction(`⚠️ [SUPABASE SEED ERROR] ${res.message}`);
       }
     } catch (err: any) {
-      setErrorMsg(err.message || "Failed to seed database");
+      setErrorMsg(getSafeErrorMessage(err, "Unable to seed database right now. Please try again."));
     } finally {
       setIsSeedingDatabase(false);
     }
@@ -642,21 +643,21 @@ export default function AdminCMS({ hasWriteAccess, onLogAction }: AdminCMSProps)
       await saveCMSConfig(finalConfig);
       
       if (!supaResult.success) {
-        setErrorMsg(`Failed saving to Supabase: ${supaResult.error}`);
-        onLogAction(`❌ [CMS ERROR] Supabase error: ${supaResult.error}`);
+        const safeErr = getSafeErrorMessage(supaResult.error, "Unable to save changes to cloud storage.");
+        setErrorMsg(safeErr);
+        onLogAction(`❌ [CMS ERROR] ${safeErr}`);
         setSaveStatus("");
       } else {
-        onLogAction(`🛠️ [HERO CMS REDESIGN] Saved changes to Supabase & Live Server. Configured ${sortedSlides.length} slides.`);
+        onLogAction(`🛠️ [HERO CMS REDESIGN] Saved changes to cloud storage. Configured ${sortedSlides.length} slides.`);
         setSaveStatus("Success");
-        setSuccessMsg("Changes saved to Supabase database successfully! All visitors and devices now see this content.");
+        setSuccessMsg("Changes saved successfully! All visitors and devices now see this content.");
         setTimeout(() => {
           setSaveStatus("");
           setSuccessMsg("");
         }, 4000);
       }
     } catch (err: any) {
-      console.error(err);
-      setErrorMsg(err.message || "An unexpected error occurred while saving.");
+      setErrorMsg(getSafeErrorMessage(err, "An unexpected error occurred while saving. Please try again."));
       setSaveStatus("");
     }
   };
@@ -679,7 +680,7 @@ export default function AdminCMS({ hasWriteAccess, onLogAction }: AdminCMSProps)
     if (!file) return;
 
     if (file.size > 15 * 1024 * 1024) {
-      alert("Image must be smaller than 15MB limit.");
+      setErrorMsg("Image must be smaller than 15MB limit.");
       return;
     }
 

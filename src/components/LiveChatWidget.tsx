@@ -88,6 +88,7 @@ export default function LiveChatWidget() {
   const [isTyping, setIsTyping] = useState(false);
   const [isDbLoaded, setIsDbLoaded] = useState(false);
   const [hasUnreadAlert, setHasUnreadAlert] = useState(false);
+  const [chatUploadError, setChatUploadError] = useState("");
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -137,24 +138,15 @@ export default function LiveChatWidget() {
         unsubscribe = onSnapshot(settingsRef, (snapshot) => {
           if (snapshot.exists()) {
             const data = snapshot.data() as ChatSettings;
-            if (data.whatsappNumber === "+2348000000000") {
-              // Migrate database config to the new requested number automatically
-              updateDoc(settingsRef, { whatsappNumber: "+2348039809016" }).catch((e) => {
-                console.warn("Failed to auto-migrate whatsappNumber in database:", e);
-              });
-              setSettings({ ...data, whatsappNumber: "+2348039809016" });
-            } else {
-              setSettings(data);
-            }
+            setSettings({
+              ...data,
+              whatsappNumber: data.whatsappNumber === "+2348000000000" ? "+2348039809016" : data.whatsappNumber
+            });
           } else {
-            // Seed settings if they do not exist
-            setDoc(settingsRef, DEFAULT_SETTINGS).then(() => {
-              setSettings(DEFAULT_SETTINGS);
-            }).catch(e => console.warn("Failed to seed default chat settings:", e));
+            setSettings(DEFAULT_SETTINGS);
           }
           setIsDbLoaded(true);
-        }, (err) => {
-          console.warn("Settings fetch failed (permissions/no database):", err);
+        }, () => {
           setIsDbLoaded(true);
         });
       } catch (err) {
@@ -496,10 +488,12 @@ export default function LiveChatWidget() {
 
     // Check size limit: Let's limit base64 files to 500KB to stay safe under Firestore limits
     if (file.size > 500 * 1024) {
-      alert("Attachment size too large. Please upload files smaller than 500 KB.");
+      setChatUploadError("Attachment size too large. Please upload files smaller than 500 KB.");
+      setTimeout(() => setChatUploadError(""), 5000);
       return;
     }
 
+    setChatUploadError("");
     setIsUploading(true);
     const reader = new FileReader();
     reader.onload = async (event) => {
@@ -784,6 +778,18 @@ export default function LiveChatWidget() {
                         : "Support is currently busy or away. Replies may take longer."
                       }
                     </span>
+                  </div>
+                )}
+
+                {chatUploadError && (
+                  <div className="px-4 py-2 bg-rose-50 border-t border-rose-100 flex items-center justify-between gap-2 text-rose-700 text-[10px] leading-snug">
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle size={12} className="shrink-0 text-rose-600" />
+                      {chatUploadError}
+                    </span>
+                    <button onClick={() => setChatUploadError("")} className="text-rose-500 hover:text-rose-700 font-bold cursor-pointer">
+                      <X size={12} />
+                    </button>
                   </div>
                 )}
 

@@ -1,4 +1,5 @@
 import React, { useState, useRef } from "react";
+import { getSafeErrorMessage } from "../lib/errorMask";
 import { 
   Sparkles, 
   Download, 
@@ -143,7 +144,7 @@ export default function AdminBrandCloner({
         onNotify(`Successfully imported brand profile: ${imported.brandName}`, "success");
         onLogAction(`📥 [IMPORT] Imported brand configuration for ${imported.brandName}`);
       } catch (err: any) {
-        onNotify(err.message || "Failed to parse brand configuration file.", "error");
+        onNotify(getSafeErrorMessage(err, "Unable to parse the selected brand configuration file."), "error");
       }
     };
     reader.readAsText(file);

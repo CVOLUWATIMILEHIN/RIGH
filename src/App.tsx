@@ -12,6 +12,7 @@ import InvolvedViews from "./components/pages/InvolvedViews";
 import ContactView from "./components/pages/ContactView";
 import CoursesView from "./components/pages/CoursesView";
 import TeenBootcampPage from "./components/pages/TeenBootcampPage";
+import SmdHangoutPage from "./components/SmdHangoutPage";
 import VolunteerApplicationPage from "./components/pages/VolunteerApplicationPage";
 import VolunteersPage from "./components/pages/VolunteersPage";
 import AdminPortal from "./components/AdminPortal";
@@ -48,6 +49,7 @@ const VIEW_TO_PATH: Record<string, string> = {
   "initiatives-cii": "/cii",
   "initiatives-yap": "/yap",
   "initiatives-g3": "/g3",
+  "hangout-smd": "/hangout",
   "initiatives-projects": "/projects",
   "events-upcoming": "/events",
   "events-calendar": "/calendar",
@@ -213,6 +215,17 @@ const SLUG_TO_VIEW: Record<string, string> = {
   "initiatives-g3": "initiatives-g3",
   "initiatives/g3": "initiatives-g3",
 
+  // Hangout with SMD (Zaria Reboot 2027)
+  "hangout": "hangout-smd",
+  "hangouts": "hangout-smd",
+  "hangout-smd": "hangout-smd",
+  "hangout-with-smd": "hangout-smd",
+  "hangout-with-smd-2027": "hangout-smd",
+  "smd-hangout": "hangout-smd",
+  "smd": "hangout-smd",
+  "zaria-reboot": "hangout-smd",
+  "zaria": "hangout-smd",
+
   "projects": "initiatives-projects",
   "community-projects": "initiatives-projects",
   "initiatives": "initiatives-projects",
@@ -335,6 +348,7 @@ function resolveViewFromUrl(): string {
   if (search.includes("volunteers")) return "volunteers";
   if (search.includes("internship") || search.includes("volunteer")) return "volunteer-application";
   if (search.includes("teen")) return "teen-bootcamp";
+  if (search.includes("hangout") || search.includes("smd")) return "hangout-smd";
 
   return "home";
 }
@@ -693,6 +707,18 @@ export default function App() {
               transition={{ duration: 0.25 }}
             >
               <TeenBootcampPage onNavigate={handleNavigate} onOpenJoin={handleOpenJoin} />
+            </motion.div>
+          )}
+
+          {currentView === "hangout-smd" && (
+            <motion.div
+              key="hangout-smd"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.25 }}
+            >
+              <SmdHangoutPage onBack={() => handleNavigate("home")} onOpenJoin={handleOpenJoin} />
             </motion.div>
           )}
 

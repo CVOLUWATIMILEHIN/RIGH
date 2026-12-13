@@ -1,10 +1,14 @@
+import { applyApiSecurityHeaders, sendMaskedError } from "../_security.js";
+
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  applyApiSecurityHeaders(req, res, "GET, OPTIONS");
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
+  }
+
+  if (req.method !== "GET") {
+    return sendMaskedError(res, 405, "Request method not allowed.");
   }
 
   try {
@@ -59,6 +63,6 @@ export default async function handler(req, res) {
       posts: fallbackPosts
     });
   } catch (error) {
-    return res.status(500).json({ error: error?.message || "Failed to load Facebook feed." });
+    return sendMaskedError(res, 500, "Unable to load social feed right now.", "FacebookPosts", error);
   }
 }

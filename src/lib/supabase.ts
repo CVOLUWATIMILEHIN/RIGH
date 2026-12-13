@@ -152,7 +152,7 @@ export async function uploadImageToSupabase(
       });
 
     if (error) {
-      return { url: "", error: error.message };
+      return { url: "", error: "Unable to upload image right now. Please try again." };
     }
 
     const { data: publicUrlData } = client.storage
@@ -160,8 +160,8 @@ export async function uploadImageToSupabase(
       .getPublicUrl(data.path);
 
     return { url: publicUrlData.publicUrl, error: null };
-  } catch (err: any) {
-    return { url: "", error: err.message || "Failed to upload image" };
+  } catch {
+    return { url: "", error: "Unable to upload image right now. Please try again." };
   }
 }
 
@@ -307,7 +307,7 @@ export async function uploadVolunteerPhotoToSupabase(
         path: storagePath,
         storageSource: "optimized-inline",
         warning: error?.message
-          ? `Supabase Storage notice (${error.message}) — using optimised web image directly.`
+          ? "Image saved using optimised web format directly."
           : null,
         error: null
       };

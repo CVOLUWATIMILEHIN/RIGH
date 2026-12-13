@@ -131,7 +131,8 @@ export default function AdminWebsitePopups({ hasWriteAccess, onLogAction }: Admi
     if (!file || !selectedPopup) return;
 
     if (file.size > 8 * 1024 * 1024) {
-      alert("Image must be smaller than 8MB.");
+      setFeedback("Image must be smaller than 8MB.");
+      setTimeout(() => setFeedback(""), 4000);
       return;
     }
 

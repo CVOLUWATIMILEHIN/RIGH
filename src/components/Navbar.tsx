@@ -50,6 +50,12 @@ const SEARCH_DATABASE: SearchResult[] = [
     view: "initiatives-g3"
   },
   {
+    title: "Hangout with SMD (Zaria Reboot 2027)",
+    category: "event",
+    description: "Exclusive restorative hangout in Zaria, Nigeria. Theme: Reflect • Reset • Refocus with Gracious-Esther.",
+    view: "hangout-smd"
+  },
+  {
     title: "Upcoming Events",
     category: "event",
     description: "View upcoming RMA and CII calendar schedules, times, and entry links.",
@@ -343,6 +349,7 @@ export default function Navbar({
     currentView.startsWith("programs-") || 
     currentView === "initiatives-yap" || 
     currentView === "initiatives-g3" || 
+    currentView === "hangout-smd" || 
     currentView === "initiatives-projects" || 
     currentView.startsWith("events-") || 
     currentView === "teen-bootcamp";
@@ -413,6 +420,7 @@ export default function Navbar({
         {
           heading: "Events & Calendar",
           items: [
+            { label: "Hangout with SMD 2027", view: "hangout-smd", description: "Zaria Reboot • Reflect • Reset • Refocus" },
             { label: "Upcoming Events", view: "events-upcoming", description: "Live schedules, dates, and access passes" },
             { label: "Event Calendar", view: "events-calendar", description: "Interactive timeline and schedule grid" },
             { label: "Past Events Archive", view: "events-past", description: "Historical gallery, recaps, and recaps" }

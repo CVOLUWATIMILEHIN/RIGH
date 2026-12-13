@@ -1,3 +1,9 @@
+import { applyApiSecurityHeaders } from "./_security.js";
+
 export default function handler(req, res) {
-  res.status(200).json({ status: "ok", runtime: "vercel", timestamp: new Date().toISOString() });
+  applyApiSecurityHeaders(req, res, "GET, OPTIONS");
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+  return res.status(200).json({ status: "ok" });
 }

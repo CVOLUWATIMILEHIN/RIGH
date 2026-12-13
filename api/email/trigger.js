@@ -2,6 +2,15 @@ import { Resend } from "resend";
 import nodemailer from "nodemailer";
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { initializeFirestore, doc, getDoc, setDoc } from "firebase/firestore";
+import {
+  applyApiSecurityHeaders,
+  extractFirebaseIdToken,
+  fetchFirestoreDocRest,
+  readLocalEmailSettingsStore,
+  requireAdminRequest,
+  safeJsonParseBody,
+  sendMaskedError
+} from "../_security.js";
 
 const FIREBASE_CONFIG = {
   projectId: "rightmind-african-hub",
@@ -47,7 +56,6 @@ async function logEmailTransaction(db, entry) {
     subject: entry.subject,
     body: entry.body || "",
     status: entry.status,
-    sandboxRedirectTo: entry.sandboxRedirectTo || null,
     timestamp: nowIso,
     sentTime: nowIso,
     deliveryResult: entry.deliveryResult
@@ -244,14 +252,16 @@ async function sendEmailViaResend(to, subject, textBody, senderOpts) {
       return {
         success: true,
         simulated: false,
+        provider: "gmail_smtp",
         messageId: info.messageId || `SMTP-${Date.now()}`
       };
-    } catch (smtpErr) {
+    } catch {
       if (!apiKey) {
         return {
           success: false,
           simulated: false,
-          error: `SMTP Error: ${smtpErr?.message || String(smtpErr)}`
+          code: "SMTP_DELIVERY_FAILED",
+          error: "Mail server credentials could not deliver to this recipient. Verify your Gmail Address and 16-char App Password in Email Settings."
         };
       }
     }
@@ -261,6 +271,7 @@ async function sendEmailViaResend(to, subject, textBody, senderOpts) {
     return {
       success: true,
       simulated: true,
+      provider: "simulation",
       messageId: `SIM-${Date.now()}-${Math.floor(Math.random() * 1000)}`
     };
   }
@@ -268,7 +279,7 @@ async function sendEmailViaResend(to, subject, textBody, senderOpts) {
   const resend = new Resend(apiKey);
 
   try {
-    // Stage 1: Attempt direct primary delivery to the actual recipient
+    // Deliver strictly to the intended recipient `to`; never redirect member emails to admin inbox.
     const { data, error } = await resend.emails.send({
       from: fromNameAndEmail,
       to: [to],
@@ -281,81 +292,52 @@ async function sendEmailViaResend(to, subject, textBody, senderOpts) {
     if (error) {
       throw new Error(error.message || JSON.stringify(error));
     }
-    return { success: true, simulated: false, messageId: data?.id };
+    return { success: true, simulated: false, provider: "resend", messageId: data?.id };
   } catch (err) {
-    let errMsg = err?.message || String(err);
+    const rawErrMsg = err?.message || String(err);
+    const isGatewayRestriction =
+      rawErrMsg.includes("You can only send testing emails") ||
+      rawErrMsg.toLowerCase().includes("not verified") ||
+      rawErrMsg.toLowerCase().includes("testing emails") ||
+      rawErrMsg.toLowerCase().includes("domain");
 
-    // Stage 2: If custom SENDER_EMAIL domain is not yet verified in Resend DNS, retry to actual recipient with onboarding@resend.dev
-    if (senderEmail !== "onboarding@resend.dev" && (errMsg.toLowerCase().includes("not verified") || errMsg.toLowerCase().includes("domain"))) {
-      try {
-        const { data: stage2Data, error: stage2Err } = await resend.emails.send({
-          from: fallbackFrom,
-          to: [to],
-          subject,
-          html: buildHtmlBody("", textBody),
-          text: textBody,
-          replyTo: senderOpts.replyTo
-        });
-        if (!stage2Err && stage2Data?.id) {
-          return { success: true, simulated: false, messageId: stage2Data.id };
-        }
-        if (stage2Err) {
-          errMsg = stage2Err.message || JSON.stringify(stage2Err);
-        }
-      } catch (s2Catch) {
-        errMsg = s2Catch?.message || errMsg;
-      }
-    }
-
-    // Stage 3: If Resend is in sandbox/trial mode (only sends to Resend account owner), extract owner email & relay
-    if (
-      errMsg.includes("You can only send testing emails") ||
-      errMsg.toLowerCase().includes("not verified") ||
-      errMsg.toLowerCase().includes("testing emails")
-    ) {
-      const ownerMatch = errMsg.match(/\(([^)]+@[^)]+)\)/);
-      const retryTo = ownerMatch && ownerMatch[1] ? ownerMatch[1].trim() : "olosundelouis@gmail.com";
-      const retrySubject = `[Sandbox Redirect for ${to}] ${subject}`;
-      const retryText = `[SANDBOX TRIAL REDIRECT] Originally destined for <${to}>, forwarded due to Resend sandbox mode.\n\n${textBody}`;
-      const retryBanner = `
-        <div style="background-color: #FEF3C7; border: 1px solid #D97706; padding: 12px; margin-bottom: 20px; border-radius: 8px; font-size: 11px; color: #92400E;">
-          <strong>SANDBOX RESEND REDIRECT</strong><br/>
-          This official confirmation email was addressed to <code>${to}</code>. It was routed to your verified Resend account <code>${retryTo}</code> because Resend is currently in sandbox mode (<code>onboarding@resend.dev</code>). Configure a Gmail App Password or Verified Domain in Admin Email Settings so emails go directly to every applicant.
-        </div>
-      `;
-      try {
-        const { data: fallbackData, error: fallbackError } = await resend.emails.send({
-          from: fallbackFrom,
-          to: [retryTo],
-          subject: retrySubject,
-          html: buildHtmlBody(retryBanner, retryText),
-          text: retryText,
-          replyTo: senderOpts.replyTo
-        });
-        if (!fallbackError && fallbackData?.id) {
-          return { success: true, simulated: false, messageId: fallbackData.id, sandboxRedirectTo: retryTo };
-        }
-      } catch {}
-    }
-    return { success: false, simulated: false, error: errMsg };
+    return {
+      success: false,
+      simulated: false,
+      code: isGatewayRestriction ? "GATEWAY_NOT_VERIFIED" : "DELIVERY_FAILED",
+      error: isGatewayRestriction
+        ? "External delivery requires a Gmail App Password or verified custom sender domain in Email Settings."
+        : "Unable to deliver email to this recipient address."
+    };
   }
 }
 
+const PRIVILEGED_EMAIL_EVENTS = new Set([
+  "G3_BULK_MESSAGE",
+  "ADMIN_CREATED",
+  "ADMIN_CREDENTIALS",
+  "ADMIN_LOGIN_CREDENTIALS",
+  "TEST_EMAIL_DISPATCH",
+  "PAYMENT_APPROVED",
+  "PAYMENT_REJECTED"
+]);
+
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  applyApiSecurityHeaders(req, res, "POST, OPTIONS");
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed." });
+    return sendMaskedError(res, 405, "Request method not allowed.");
   }
 
   try {
-    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+    const body = safeJsonParseBody(req.body);
+    if (!body) {
+      return sendMaskedError(res, 400, "Invalid request format.");
+    }
     let event = body.event || body.type;
     let payload = body.payload || body.record || body;
 
@@ -364,29 +346,68 @@ export default async function handler(req, res) {
       payload = body;
     }
 
-    if (!event) {
-      return res.status(400).json({ error: "Missing action event marker." });
+    if (!event || typeof event !== "string") {
+      return sendMaskedError(res, 400, "Missing email event action.");
+    }
+
+    if (PRIVILEGED_EMAIL_EVENTS.has(event)) {
+      const admin = await requireAdminRequest(req, body, FIREBASE_CONFIG.apiKey);
+      if (!admin.authorized || !admin.canWrite) {
+        return sendMaskedError(res, 401, "Administrator authorization is required for this action.");
+      }
     }
 
     const db = getServerFirestore();
+    const fbIdToken = extractFirebaseIdToken(req, body);
+    const localSettings = readLocalEmailSettingsStore() || {};
     let remoteSettings = null;
-    if (db) {
+    if (fbIdToken) {
+      remoteSettings = await fetchFirestoreDocRest(
+        FIREBASE_CONFIG.projectId,
+        FIREBASE_CONFIG.firestoreDatabaseId,
+        "settings",
+        "email_settings",
+        fbIdToken
+      );
+    }
+    if (!remoteSettings && db) {
       try {
         const snap = await getDoc(doc(db, "settings", "email_settings"));
         if (snap.exists()) remoteSettings = snap.data();
       } catch {}
     }
+    const pickSetting = (key, fallback = "") => {
+      const rVal = typeof remoteSettings?.[key] === "string" ? remoteSettings[key].trim() : "";
+      if (rVal && rVal !== "••••••••") return rVal;
+      const lVal = typeof localSettings?.[key] === "string" ? localSettings[key].trim() : "";
+      if (lVal && lVal !== "••••••••") return lVal;
+      return fallback;
+    };
+
+    if (event === "TEEN_BOOTCAMP_REGISTRATION") {
+      payload = {
+        ...payload,
+        email: payload?.email || payload?.parentEmail,
+        fullName: payload?.fullName || payload?.teenName || payload?.parentName || "Bootcamp Participant",
+        referenceNumber: payload?.referenceNumber || payload?.id || body.registrationId,
+        programType: "teens",
+        programName: "Right-Minded Teens Bootcamp 2026",
+        class: payload?.class || payload?.schoolGrade || "N/A",
+        location: payload?.location || payload?.cityState || "Nigeria"
+      };
+      event = "REGISTRATION_CREATED";
+    }
 
     const senderOpts = {
-      senderName: remoteSettings?.senderName || "Right Minds Africa",
-      replyTo: remoteSettings?.replyTo || "info@rightmindsafrica.org",
-      notificationEmail: remoteSettings?.notificationEmail || "olosundelouis@gmail.com",
-      senderEmail: remoteSettings?.senderEmail || "",
-      smtpUser: remoteSettings?.smtpUser || "",
-      smtpPass: remoteSettings?.smtpPass || "",
-      smtpHost: remoteSettings?.smtpHost || "",
-      smtpPort: remoteSettings?.smtpPort || 465,
-      resendApiKey: remoteSettings?.resendApiKey || ""
+      senderName: pickSetting("senderName", "Right Minds Africa"),
+      replyTo: pickSetting("replyTo", "info@rightmindsafrica.org"),
+      notificationEmail: pickSetting("notificationEmail", "olosundelouis@gmail.com"),
+      senderEmail: pickSetting("senderEmail", ""),
+      smtpUser: pickSetting("smtpUser", ""),
+      smtpPass: pickSetting("smtpPass", ""),
+      smtpHost: pickSetting("smtpHost", "smtp.gmail.com"),
+      smtpPort: Number(remoteSettings?.smtpPort || localSettings?.smtpPort || 465),
+      resendApiKey: pickSetting("resendApiKey", "")
     };
 
     const submissionDate = new Date().toLocaleDateString("en-US", {
@@ -427,11 +448,14 @@ export default async function handler(req, res) {
     }
 
     if (event === "TEST_EMAIL_DISPATCH") {
-      const targetEmail = (payload?.email || senderOpts.notificationEmail || "olosundelouis@gmail.com").trim();
+      const targetEmail = (payload?.email || "").trim();
+      if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+        return sendMaskedError(res, 400, "Please enter a valid recipient email address to test.");
+      }
       const whatsappUrl = "https://chat.whatsapp.com/HbcAPEL2tVMIZBrzIAsx4o?s=cl&p=a&mlu=4&ilr=4&iam=2";
       const activeSender = senderOpts.smtpUser || senderOpts.senderEmail || process.env.SENDER_EMAIL || "onboarding@resend.dev";
       const subject = "Diagnostic Test – Right-Minds Africa Hub Auto Email API";
-      const textBody = `Dear Administrator,\n\nThis is a live diagnostic test from your Right-Minds Africa Hub Automated Email API.\n\nDiagnostic Details:\n* Target Recipient: ${targetEmail}\n* Outbound Sender Name: ${senderOpts.senderName}\n* Active Transport / Sender: ${activeSender}\n* Direct Gmail/SMTP Active: ${senderOpts.smtpUser && senderOpts.smtpPass ? `YES (${senderOpts.smtpUser})` : "NO"}\n* Resend API Key Configured: ${(senderOpts.resendApiKey || process.env.RESEND_API_KEY) ? "YES (Live Resend Mode)" : "NO (Simulation Mode)"}\n* Internship WhatsApp Link: ${whatsappUrl}\n* Timestamp: ${new Date().toISOString()}\n\nJoin WhatsApp Community: ${whatsappUrl}\n\nYour automated email dispatch pipeline is operational!\n\nWarm regards,\nRight-Minds Africa Hub Systems`;
+      const textBody = `Dear Recipient,\n\nThis is a live diagnostic test from your Right-Minds Africa Hub Automated Email API.\n\nDiagnostic Details:\n* Target Recipient: ${targetEmail}\n* Outbound Sender Name: ${senderOpts.senderName}\n* Active Transport / Sender: ${activeSender}\n* Direct Gmail/SMTP Active: ${senderOpts.smtpUser && senderOpts.smtpPass ? `YES (${senderOpts.smtpUser})` : "NO"}\n* Verified Domain Mailer Active: ${(senderOpts.resendApiKey || process.env.RESEND_API_KEY) ? "YES" : "NO (Simulation Mode)"}\n* Internship WhatsApp Link: ${whatsappUrl}\n* Timestamp: ${new Date().toISOString()}\n\nJoin WhatsApp Community: ${whatsappUrl}\n\nYour automated email dispatch pipeline is operational!\n\nWarm regards,\nRight-Minds Africa Hub Systems`;
 
       const mailRes = await sendEmailViaResend(targetEmail, subject, textBody, senderOpts);
       const logEntry = await logEmailTransaction(db, {
@@ -441,9 +465,8 @@ export default async function handler(req, res) {
         registrationId: `TEST-${Date.now().toString().slice(-6)}`,
         programType: "volunteer",
         status: mailRes.success ? "success" : "failed",
-        sandboxRedirectTo: mailRes.sandboxRedirectTo || null,
         deliveryResult: mailRes.success
-          ? `Diagnostic test delivered: ref=${mailRes.messageId}${mailRes.simulated ? " (Simulation Mode)" : ""}${mailRes.sandboxRedirectTo ? ` (Relayed via Resend sandbox owner ${mailRes.sandboxRedirectTo})` : ""}`
+          ? `Diagnostic test delivered directly to ${targetEmail}: ref=${mailRes.messageId}${mailRes.simulated ? " (Simulation Mode)" : ""}`
           : `Diagnostic test failed: ${mailRes.error}`
       });
 
@@ -454,11 +477,10 @@ export default async function handler(req, res) {
         hasResendKey: !!(senderOpts.resendApiKey || process.env.RESEND_API_KEY),
         hasSmtp: !!(senderOpts.smtpUser && senderOpts.smtpPass),
         senderEmail: activeSender,
-        sandboxRedirectTo: mailRes.sandboxRedirectTo || null,
         messageId: mailRes.messageId || null,
         logId: logEntry.id,
         logEntry,
-        error: mailRes.error || null
+        error: mailRes.success ? null : mailRes.error || "Unable to deliver diagnostic email. Please check email settings."
       });
     }
 
@@ -773,13 +795,10 @@ Right Minds Africa & Corper Impact Initiative`;
         subject,
         body: emailBody,
         status: dispatch.success ? "success" : "failed",
-        sandboxRedirectTo: dispatch.sandboxRedirectTo || null,
         timestamp: new Date().toISOString(),
         sentTime: new Date().toISOString(),
         deliveryResult: dispatch.success
-          ? dispatch.sandboxRedirectTo
-            ? `Relayed to Sandbox Owner (${dispatch.sandboxRedirectTo}) because onboarding@resend.dev cannot send to external emails yet. Configure Gmail App Password or Verified Domain in Email Settings to deliver directly to ${applicantEmail}. Ref=${dispatch.messageId}`
-            : `Delivered directly to ${applicantEmail}: Reference=${dispatch.messageId}`
+          ? `Delivered directly to ${applicantEmail}: Reference=${dispatch.messageId}`
           : `Error: ${dispatch.error}`
       });
 
@@ -795,15 +814,123 @@ Right Minds Africa & Corper Impact Initiative`;
       return res.status(200).json({
         success: dispatch.success,
         simulated: !!dispatch.simulated,
-        sandboxRedirectTo: dispatch.sandboxRedirectTo || null,
         messageId: dispatch.messageId,
         whatsappLink: whatsappUrl,
         whatsappSupportLink: whatsappSupportUrl
       });
     }
 
-    return res.status(200).json({ success: true, message: `Processed event ${event}` });
+    if (event === "G3_BULK_MESSAGE") {
+      const subjectTemplate = String(payload?.subject || req.body?.subject || "").trim();
+      const messageTemplate = String(payload?.message || payload?.body || req.body?.message || "").trim();
+      const meetUrl = String(payload?.meetUrl || req.body?.meetUrl || "").trim();
+      const whatsappUrl =
+        String(payload?.whatsappLink || req.body?.whatsappLink || "").trim() ||
+        "https://chat.whatsapp.com/Edz8GULjFbXEbT9e1K3Gfk?s=cl&p=a&mlu=4&ilr=4&iam=2";
+
+      const rawRecipients = Array.isArray(payload?.recipients)
+        ? payload.recipients
+        : Array.isArray(req.body?.recipients)
+        ? req.body.recipients
+        : payload?.email
+        ? [{ email: payload.email, fullName: payload.fullName || "Participant", registrationId: payload.registrationId || "G3-2026" }]
+        : [];
+
+      if (!subjectTemplate || !messageTemplate) {
+        return res.status(400).json({ error: "Both subject and message body are required for G3 broadcast." });
+      }
+      if (rawRecipients.length === 0) {
+        return res.status(400).json({ error: "No valid G3 recipients were provided." });
+      }
+      if (rawRecipients.length > 25) {
+        return res.status(400).json({ error: "Batch size cannot exceed 25 recipients per request." });
+      }
+
+      const results = [];
+      let sentCount = 0;
+      let failedCount = 0;
+      let gatewayRequired = false;
+
+      for (const item of rawRecipients) {
+        const toEmail = String(item?.email || "").trim();
+        const fullName = String(item?.fullName || "Participant").trim() || "Participant";
+        const regId = String(item?.registrationId || "G3-2026").trim();
+
+        if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail) || toEmail.endsWith(".local")) {
+          failedCount++;
+          results.push({ email: toEmail, fullName, success: false, error: "Invalid or placeholder email address" });
+          continue;
+        }
+
+        const tokenData = {
+          fullName,
+          name: fullName.split(" ")[0] || fullName,
+          email: toEmail,
+          registrationId: regId,
+          referenceNumber: regId,
+          meetLink: meetUrl || "(Google Meet link will be shared on the website)",
+          whatsappLink: whatsappUrl
+        };
+
+        const personalizedSubject = parseTemplate(subjectTemplate, tokenData);
+        let personalizedBody = parseTemplate(messageTemplate, tokenData);
+
+        if (meetUrl && !personalizedBody.includes(meetUrl)) {
+          personalizedBody += `\n\nLive Google Meet Room: ${meetUrl}\nG3 Official Portal Page: https://rmahub.ai.studio/g3\nJoin WhatsApp Community: ${whatsappUrl}`;
+        }
+
+        const dispatch = await sendEmailViaResend(toEmail, personalizedSubject, personalizedBody, senderOpts);
+
+        const logId = `log-g3msg-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+        await saveEmailLog(db, logId, {
+          id: logId,
+          registrationId: regId,
+          programType: "G3 Summit Broadcast",
+          recipient: toEmail,
+          subject: personalizedSubject,
+          body: personalizedBody,
+          status: dispatch.success ? "success" : "failed",
+          timestamp: new Date().toISOString(),
+          sentTime: new Date().toISOString(),
+          deliveryResult: dispatch.success
+            ? `Delivered directly to ${toEmail}: Ref=${dispatch.messageId}${dispatch.simulated ? " (Simulation Mode)" : ""}`
+            : `Failure: ${dispatch.error}`
+        });
+
+        if (dispatch.success) {
+          sentCount++;
+        } else {
+          failedCount++;
+          if (dispatch.code === "GATEWAY_NOT_VERIFIED" || dispatch.code === "SMTP_DELIVERY_FAILED") {
+            gatewayRequired = true;
+          }
+        }
+
+        results.push({
+          email: toEmail,
+          fullName,
+          success: dispatch.success,
+          simulated: !!dispatch.simulated,
+          messageId: dispatch.messageId || null,
+          error: dispatch.success
+            ? null
+            : (dispatch.code === "GATEWAY_NOT_VERIFIED" || dispatch.code === "SMTP_DELIVERY_FAILED")
+            ? dispatch.error
+            : "Unable to deliver to this email address."
+        });
+      }
+
+      return res.status(200).json({
+        success: sentCount > 0 && failedCount === 0,
+        sentCount,
+        failedCount,
+        gatewayRequired,
+        results
+      });
+    }
+
+    return res.status(200).json({ success: true, message: "Request processed." });
   } catch (err) {
-    return res.status(500).json({ error: err?.message || "Failed to dispatch email." });
+    return sendMaskedError(res, 500, "Unable to send email right now. Please try again later.", "EmailTrigger", err);
   }
 }

@@ -24,6 +24,7 @@ import {
   LMSModule, 
   LMSLesson 
 } from "../lib/db";
+import { getSafeErrorMessage } from "../lib/errorMask";
 
 const COURSE_CATEGORIES = [
   "Leadership Development",
@@ -251,7 +252,7 @@ export default function AdminCourses({ onNotify }: AdminCoursesProps) {
       setIsModalOpen(false);
       await fetchCourses();
     } catch (err: any) {
-      const msg = err?.message || "Failed to save course.";
+      const msg = getSafeErrorMessage(err, "Failed to save course.");
       setFormError(msg);
       onNotify(msg, "error");
     } finally {

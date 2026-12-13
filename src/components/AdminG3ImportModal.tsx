@@ -19,6 +19,7 @@ import {
   RefreshCw
 } from "lucide-react";
 import { Registration, saveRegistration } from "../lib/db";
+import { getAdminAuthHeaders, getSafeErrorMessage } from "../lib/errorMask";
 
 interface AdminG3ImportModalProps {
   isOpen: boolean;
@@ -168,18 +169,28 @@ export default function AdminG3ImportModal({
 
     const findCol = (keywords: string[]) =>
       headers.findIndex((h) => keywords.some((k) => h.includes(k)));
+    const findAllCols = (keywords: string[]) =>
+      headers
+        .map((h, idx) => (keywords.some((k) => h.includes(k)) ? idx : -1))
+        .filter((idx) => idx !== -1);
 
-    const idxFullName = findCol(["full name", "your name", "name", "participant", "candidate", "applicant"]);
-    const idxFirstName = idxFullName === -1 ? findCol(["first name", "firstname"]) : -1;
-    const idxLastName = idxFullName === -1 ? findCol(["last name", "surname", "lastname"]) : -1;
-    const idxEmail = findCol(["email", "e-mail", "mail"]);
+    const idxFullName = findCol(["full name", "your name", "participant", "candidate", "applicant"]);
+    const idxGenericName =
+      idxFullName === -1
+        ? headers.findIndex((h) => h.includes("name") && !h.includes("school") && !h.includes("organisation") && !h.includes("organization") && !h.includes("business"))
+        : idxFullName;
+    const idxFirstName = idxGenericName === -1 ? findCol(["first name", "firstname"]) : -1;
+    const idxLastName = idxGenericName === -1 ? findCol(["last name", "surname", "lastname"]) : -1;
+    const emailCols = findAllCols(["email", "e-mail", "mail"]);
     const idxPhone = findCol(["whatsapp", "phone", "mobile", "tel", "contact number", "number"]);
-    const idxLocation = findCol(["location", "state", "city", "country", "residence", "where are you"]);
-    const idxRole = findCol(["role", "category", "occupation", "profession", "status", "student", "describe yourself"]);
-    const idxGoal = findCol(["expectation", "goal", "hope", "question", "why", "aspiration", "topic", "learn"]);
+    const idxState = findCol(["state of residence", "state"]);
+    const idxCity = findCol(["city/town", "city", "town"]);
+    const idxLocation = idxState === -1 && idxCity === -1 ? findCol(["location", "country", "residence", "where are you"]) : -1;
+    const idxRole = findCol(["describes you", "role", "category", "occupation", "profession", "status", "student", "describe yourself"]);
+    const idxGoal = findCol(["hope to learn", "expectation", "goal", "inspired", "aspiration", "learn or gain"]);
     const idxTimestamp = findCol(["timestamp", "submitted", "date", "time"]);
 
-    if (idxFullName === -1 && idxFirstName === -1 && idxEmail === -1) {
+    if (idxGenericName === -1 && idxFirstName === -1 && emailCols.length === 0) {
       setParsedRows([]);
       setParseError(
         `Could not detect Name or Email columns. Found headers: ${rawHeaders.slice(0, 8).join(", ")}. Make sure your sheet has Name and Email columns.`
@@ -193,13 +204,27 @@ export default function AdminG3ImportModal({
     for (let i = 1; i < rows.length; i++) {
       const row = rows[i];
       const combinedName =
-        idxFullName !== -1
-          ? (row[idxFullName] || "").trim()
+        idxGenericName !== -1
+          ? (row[idxGenericName] || "").trim()
           : `${idxFirstName !== -1 ? (row[idxFirstName] || "").trim() : ""} ${idxLastName !== -1 ? (row[idxLastName] || "").trim() : ""}`.trim();
 
-      const email = idxEmail !== -1 ? (row[idxEmail] || "").trim().toLowerCase() : "";
+      // Check all Email columns (Google Forms often has both auto-collected Email Address and manual Email Address)
+      let email = "";
+      for (const cIdx of emailCols) {
+        const candidate = (row[cIdx] || "").trim().toLowerCase();
+        if (candidate && candidate.includes("@") && candidate.includes(".")) {
+          email = candidate;
+          break;
+        }
+      }
+
       const phone = idxPhone !== -1 ? (row[idxPhone] || "").trim() : "";
-      const location = idxLocation !== -1 ? (row[idxLocation] || "").trim() : "";
+      const stateVal = idxState !== -1 ? (row[idxState] || "").trim() : "";
+      const cityVal = idxCity !== -1 ? (row[idxCity] || "").trim() : "";
+      const location =
+        idxLocation !== -1
+          ? (row[idxLocation] || "").trim()
+          : [cityVal, stateVal].filter(Boolean).join(", ");
       const role = idxRole !== -1 ? (row[idxRole] || "").trim() : "";
       const aspiration = idxGoal !== -1 ? (row[idxGoal] || "").trim() : "";
       const submittedAt = idxTimestamp !== -1 ? parseTimestampToIso(row[idxTimestamp]) : undefined;
@@ -212,7 +237,7 @@ export default function AdminG3ImportModal({
 
       // Collect any extra Google Form columns so no form answers are lost
       const usedIndices = new Set(
-        [idxFullName, idxFirstName, idxLastName, idxEmail, idxPhone, idxLocation, idxRole, idxGoal, idxTimestamp].filter(
+        [idxGenericName, idxFirstName, idxLastName, ...emailCols, idxPhone, idxState, idxCity, idxLocation, idxRole, idxGoal, idxTimestamp].filter(
           (idx) => idx !== -1
         )
       );
@@ -232,7 +257,7 @@ export default function AdminG3ImportModal({
         fullName,
         email: safeEmail,
         phone: phone || "Provided via G3 Sheet",
-        location: location || "Nigeria",
+        location: location || "Not specified (Virtual)",
         role: role || "G3 Summit Participant",
         aspiration,
         submittedAt,
@@ -266,17 +291,17 @@ export default function AdminG3ImportModal({
     try {
       const res = await fetch("/api/google-sheet-csv", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ sheetUrl: sheetUrl.trim() })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok || !data.csv) {
-        throw new Error(data.error || "Failed to fetch Google Sheet CSV.");
+        throw new Error(getSafeErrorMessage(data?.error, "Unable to import the Google Sheet. Please check sharing permissions or upload the CSV file."));
       }
 
       parseRawTableToG3(data.csv, "Google Sheet Link");
     } catch (err: any) {
-      setParseError(err?.message || "Could not load Google Sheet.");
+      setParseError(getSafeErrorMessage(err, "Unable to load the Google Sheet right now. Please try again."));
     } finally {
       setIsFetchingSheet(false);
     }
@@ -360,7 +385,7 @@ export default function AdminG3ImportModal({
         imported++;
       } catch (err: any) {
         failed++;
-        lastError = err?.message || String(err);
+        lastError = getSafeErrorMessage(err, "Row import failed.");
       }
     }
 

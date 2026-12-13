@@ -13,6 +13,7 @@ import { TeamMember } from "./db";
 import { PlatformTestimonial } from "./db";
 import { WebsitePopup } from "../types";
 import { GalleryItem, GALLERY_ITEMS } from "../types";
+import { getSafeErrorMessage } from "./errorMask";
 
 export interface SupabaseCMSState {
   cmsConfig: CMSConfig;
@@ -234,12 +235,12 @@ export async function saveCMSConfigToSupabase(config: CMSConfig): Promise<{ succ
     }, { onConflict: "slug" });
 
     if (error) {
-      return { success: false, error: error.message };
+      return { success: false, error: getSafeErrorMessage(error, "Failed to save CMS configuration") };
     }
 
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err.message || "Failed to save CMS configuration" };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to save CMS configuration") };
   }
 }
 
@@ -266,10 +267,10 @@ export async function saveEventToSupabase(event: EventModel): Promise<{ success:
       banner_url: event.bannerUrl
     });
 
-    if (error) return { success: false, error: error.message };
+    if (error) return { success: false, error: getSafeErrorMessage(error, "Failed to save event") };
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err.message || "Failed to save event" };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to save event") };
   }
 }
 
@@ -281,10 +282,10 @@ export async function deleteEventFromSupabase(eventId: string): Promise<{ succes
 
   try {
     const { error } = await supabase.from("events").delete().eq("id", eventId);
-    if (error) return { success: false, error: error.message };
+    if (error) return { success: false, error: getSafeErrorMessage(error, "Failed to delete event") };
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to delete event") };
   }
 }
 
@@ -309,10 +310,10 @@ export async function saveTeamMemberToSupabase(member: TeamMember): Promise<{ su
       order: member.order || 1
     });
 
-    if (error) return { success: false, error: error.message };
+    if (error) return { success: false, error: getSafeErrorMessage(error, "Failed to save team member") };
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to save team member") };
   }
 }
 
@@ -324,10 +325,10 @@ export async function deleteTeamMemberFromSupabase(id: string): Promise<{ succes
 
   try {
     const { error } = await supabase.from("team_members").delete().eq("id", id);
-    if (error) return { success: false, error: error.message };
+    if (error) return { success: false, error: getSafeErrorMessage(error, "Failed to delete team member") };
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to delete team member") };
   }
 }
 
@@ -348,10 +349,10 @@ export async function saveTestimonialToSupabase(testimonial: PlatformTestimonial
       order: testimonial.order || 1
     });
 
-    if (error) return { success: false, error: error.message };
+    if (error) return { success: false, error: getSafeErrorMessage(error, "Failed to save testimonial") };
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to save testimonial") };
   }
 }
 
@@ -363,10 +364,10 @@ export async function deleteTestimonialFromSupabase(id: string): Promise<{ succe
 
   try {
     const { error } = await supabase.from("testimonials").delete().eq("id", id);
-    if (error) return { success: false, error: error.message };
+    if (error) return { success: false, error: getSafeErrorMessage(error, "Failed to delete testimonial") };
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to delete testimonial") };
   }
 }
 
@@ -386,10 +387,10 @@ export async function saveGalleryItemToSupabase(item: GalleryItem): Promise<{ su
       order: item.order || 1
     });
 
-    if (error) return { success: false, error: error.message };
+    if (error) return { success: false, error: getSafeErrorMessage(error, "Failed to save gallery item") };
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to save gallery item") };
   }
 }
 
@@ -401,10 +402,10 @@ export async function deleteGalleryItemFromSupabase(id: string): Promise<{ succe
 
   try {
     const { error } = await supabase.from("gallery").delete().eq("id", id);
-    if (error) return { success: false, error: error.message };
+    if (error) return { success: false, error: getSafeErrorMessage(error, "Failed to delete gallery item") };
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to delete gallery item") };
   }
 }
 
@@ -1050,7 +1051,7 @@ export async function fetchVolunteersFromSupabase(options?: {
 
     const { data, error } = await query;
     if (error) {
-      return { data: null, error: error.message };
+      return { data: null, error: getSafeErrorMessage(error, "Failed to load volunteer records.") };
     }
 
     const mapped: VolunteerRecord[] = (data || []).map((row: any) => {
@@ -1091,7 +1092,7 @@ export async function fetchVolunteersFromSupabase(options?: {
 
     return { data: mapped, error: null };
   } catch (err: any) {
-    return { data: null, error: err?.message || "Failed to fetch volunteers from Supabase" };
+    return { data: null, error: getSafeErrorMessage(err, "Failed to load volunteer records.") };
   }
 }
 
@@ -1151,11 +1152,11 @@ export async function saveVolunteerToSupabase(
     }
 
     if (error) {
-      return { success: false, error: error.message };
+      return { success: false, error: getSafeErrorMessage(error, "Failed to save volunteer profile.") };
     }
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err?.message || "Failed to save volunteer to Supabase" };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to save volunteer profile.") };
   }
 }
 
@@ -1177,11 +1178,11 @@ export async function deleteVolunteerFromSupabase(
     }
     const { error } = await client.from("volunteers").delete().eq("id", id);
     if (error) {
-      return { success: false, error: error.message };
+      return { success: false, error: getSafeErrorMessage(error, "Failed to delete volunteer profile.") };
     }
     return { success: true, error: null };
   } catch (err: any) {
-    return { success: false, error: err?.message || "Failed to delete volunteer from Supabase" };
+    return { success: false, error: getSafeErrorMessage(err, "Failed to delete volunteer profile.") };
   }
 }
 
@@ -1404,11 +1405,12 @@ export async function seedSupabaseDatabase(initialData?: {
       message: `Successfully seeded ${count} default CMS documents into Supabase! Public website and admin are now synced.`
     };
   } catch (err: any) {
+    const safeMsg = getSafeErrorMessage(err, "Unable to initialize database records.");
     return {
       success: false,
       seededCount: 0,
-      message: `Failed to seed database: ${err.message || err}`,
-      error: err.message
+      message: safeMsg,
+      error: safeMsg
     };
   }
 }

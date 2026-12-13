@@ -32,6 +32,8 @@ export type AdminTabType =
   | "volunteers"
   | "reg-cii" 
   | "reg-rma" 
+  | "reg-g3"
+  | "reg-smd"
   | "teen-bootcamp"
   | "payments" 
   | "events" 
@@ -80,6 +82,8 @@ export const DEFAULT_LIMITED_ADMIN_TABS: AdminTabType[] = [
   "volunteers",
   "reg-cii",
   "reg-rma",
+  "reg-g3",
+  "reg-smd",
   "teen-bootcamp",
   "events",
   "resources",
@@ -96,10 +100,43 @@ export const ADMIN_ACCESS_PRESETS: {
   canWrite: boolean;
 }[] = [
   {
+    id: "core-executive",
+    label: "Core Team: Executive Director",
+    description: "Full operational visibility across programs, registrations, events, LMS, payments, content & users",
+    tabs: [
+      "dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "teen-bootcamp", "payments",
+      "events", "resources", "gallery", "website-popups", "social-hub", "google-forms",
+      "messages", "testimonials", "partners", "lms-courses", "lms-modules", "lms-students",
+      "lms-payments", "lms-enrollments", "lms-certificates", "lms-analytics",
+      "visitors-live", "notifications", "visitors-analytics", "live-chat", "user-management", "activity"
+    ],
+    canWrite: true
+  },
+  {
+    id: "core-admin-manager",
+    label: "Core Team: Admin & Operations Manager",
+    description: "Manage G3 Summit, CII, RMA, Teen Bootcamp, Volunteers, Events, Mailbox, Live Guestbook & Users",
+    tabs: [
+      "dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "teen-bootcamp",
+      "events", "google-forms", "messages", "visitors-live", "notifications", "live-chat", "user-management"
+    ],
+    canWrite: true
+  },
+  {
+    id: "core-content-lead",
+    label: "Core Team: Content & Project Lead",
+    description: "Manage Events, Resources, Photo Gallery, Website Popups, Social Hub, Testimonials, Sponsors, Volunteers & G3",
+    tabs: [
+      "dashboard", "reg-g3", "volunteers", "events", "resources", "gallery",
+      "website-popups", "social-hub", "testimonials", "partners"
+    ],
+    canWrite: true
+  },
+  {
     id: "registrations-events",
-    label: "Registrations & Events Admin",
-    description: "Manage CII, RMA, Teen Bootcamp registrations, Volunteers, Events, and Google Forms",
-    tabs: ["dashboard", "volunteers", "reg-cii", "reg-rma", "teen-bootcamp", "events", "google-forms", "visitors-live"],
+    label: "G3 Summit & Registrations Lead",
+    description: "Manage CII, RMA, G3 Summit, Teen Bootcamp registrations, Volunteers, Events, and Google Forms",
+    tabs: ["dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "teen-bootcamp", "events", "google-forms", "visitors-live"],
     canWrite: true
   },
   {
@@ -134,7 +171,7 @@ export const ADMIN_ACCESS_PRESETS: {
     id: "read-only-auditor",
     label: "Read-Only Auditor",
     description: "View-only access to dashboards, registries, and analytics without edit capabilities",
-    tabs: ["dashboard", "volunteers", "reg-cii", "reg-rma", "teen-bootcamp", "visitors-live", "visitors-analytics", "lms-analytics"],
+    tabs: ["dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "teen-bootcamp", "visitors-live", "visitors-analytics", "lms-analytics"],
     canWrite: false
   }
 ];
@@ -179,6 +216,18 @@ export const ADMIN_MODULE_GROUPS: {
         id: "reg-rma" as const,
         label: "Right-Minds (RMA)",
         icon: Users,
+        roles: ["Viewer (Read Only)", "Standard Write", "Super Admin", "Admin", "Viewer", "Mentor", "Editor"]
+      },
+      {
+        id: "reg-g3" as const,
+        label: "G3 Summit 2026/2027",
+        icon: Sparkles,
+        roles: ["Viewer (Read Only)", "Standard Write", "Super Admin", "Admin", "Viewer", "Mentor", "Editor"]
+      },
+      {
+        id: "reg-smd" as const,
+        label: "Hangout with SMD 2027",
+        icon: Calendar,
         roles: ["Viewer (Read Only)", "Standard Write", "Super Admin", "Admin", "Viewer", "Mentor", "Editor"]
       },
       {
@@ -352,7 +401,7 @@ export const ADMIN_MODULE_GROUPS: {
       },
       {
         id: "security" as const,
-        label: "Admins & Access Control",
+        label: "Core Team & Admin Roles",
         icon: ShieldAlert,
         roles: ["Super Admin"],
         superAdminOnly: true
@@ -380,12 +429,6 @@ export const ADMIN_MODULE_GROUPS: {
         label: "System Settings",
         icon: Settings,
         roles: ["Super Admin", "Admin"]
-      },
-      {
-        id: "prd-doc" as const,
-        label: "Specs (PRD)",
-        icon: FileText,
-        roles: ["Viewer (Read Only)", "Standard Write", "Super Admin", "Admin", "Viewer", "Editor"]
       }
     ]
   }

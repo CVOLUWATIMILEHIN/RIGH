@@ -1,26 +1,19 @@
 import React from "react";
 import { 
   Users, 
-  Layers, 
   MapPin, 
-  TrendingUp, 
   Activity, 
   Award, 
   ShieldAlert,
   ArrowUpRight,
   Clock,
   Volume2,
-  CheckCircle2,
-  Eye,
-  ExternalLink,
   ChevronRight,
   Sparkles,
-  Download,
-  FileText
+  GraduationCap
 } from "lucide-react";
 import { Registration, VisitorCheckIn, getAdminWelcomeName } from "../lib/db";
 import AdminAnalytics from "./AdminAnalytics";
-import { SYSTEM_PRD_DOCUMENT } from "../lib/prd";
 
 interface DashboardOverviewProps {
   registrations: Registration[];
@@ -28,12 +21,9 @@ interface DashboardOverviewProps {
   isSuperAdmin: boolean;
   currentEmail?: string;
   currentAdminName?: string;
-  onNavigateTab: (tab: "dashboard" | "reg-cii" | "reg-rma" | "visitors-live" | "visitors-analytics" | "user-management" | "security" | "activity" | "settings" | "prd-doc") => void;
+  onNavigateTab: (tab: "dashboard" | "reg-cii" | "reg-rma" | "reg-g3" | "visitors-live" | "visitors-analytics" | "user-management" | "security" | "activity" | "settings") => void;
   onQuickCreateMember: () => void;
   onQuickCreateAnnouncement: () => void;
-  latestLogs: string[];
-  pendingSyncCount: number;
-  failedSubmissionsCount: number;
 }
 
 export default function DashboardOverview({
@@ -44,17 +34,20 @@ export default function DashboardOverview({
   currentAdminName,
   onNavigateTab,
   onQuickCreateMember,
-  onQuickCreateAnnouncement,
-  latestLogs,
-  pendingSyncCount,
-  failedSubmissionsCount
+  onQuickCreateAnnouncement
 }: DashboardOverviewProps) {
   const welcomeName = getAdminWelcomeName(currentEmail, currentAdminName);
-  const emailUsername = currentEmail ? currentEmail.split("@")[0] : "";
-  
+
   // Totals calculations
   const totalCount = registrations.length;
   const ciiCount = registrations.filter(r => r.profileType?.startsWith("cii")).length;
+  const g3Count = registrations.filter(
+    r =>
+      r.programType?.toLowerCase() === "g3" ||
+      r.profileType?.toLowerCase() === "g3" ||
+      (r.programName || "").toLowerCase().includes("g3") ||
+      (r.registrationId || "").toUpperCase().startsWith("G3")
+  ).length;
   const nyscCount = registrations.filter(r => r.profileType === "corps_member").length;
   const studentCount = registrations.filter(r => r.profileType === "student").length;
   const teenCount = registrations.filter(r => r.profileType === "teen").length;
@@ -70,22 +63,27 @@ export default function DashboardOverview({
   }).length;
 
   const pendingApprovals = registrations.filter(r => r.paymentStatus === "pending").slice(0, 4);
+  const recentRegistrations = registrations.slice(0, 5);
 
-  // Modern KPI Cards Specification
   const kpis = [
     {
       title: "Total Nominees",
       value: totalCount,
-      change: "+12.4% MoM",
-      isGrowth: true,
+      change: "All programs",
       color: "border-l-blue-600 text-blue-600 bg-blue-50/20",
       icon: Users
     },
     {
+      title: "G3 Summit",
+      value: g3Count,
+      change: "2026/2027 Cohort",
+      color: "border-l-orange-500 text-orange-600 bg-orange-50/20",
+      icon: Sparkles
+    },
+    {
       title: "CII Registrations",
       value: ciiCount,
-      change: "Real-time active",
-      isGrowth: true,
+      change: "Corper Impact",
       color: "border-l-rose-500 text-rose-500 bg-rose-50/20",
       icon: Award
     },
@@ -93,31 +91,20 @@ export default function DashboardOverview({
       title: "Today's Registrations",
       value: todaysRegistrationsCount,
       change: "Active cycle",
-      isGrowth: true,
       color: "border-l-emerald-600 text-emerald-600 bg-emerald-50/20",
       icon: Clock
     },
     {
-      title: "Pending Sync Queue",
-      value: pendingSyncCount,
-      change: pendingSyncCount > 0 ? "Awaiting sync" : "Fully synced",
-      isGrowth: pendingSyncCount === 0,
-      color: pendingSyncCount > 0 ? "border-l-amber-500 text-amber-600 bg-amber-50/20" : "border-l-slate-300 text-slate-500 bg-slate-50/10",
-      icon: Layers
-    },
-    {
-      title: "Failed Submissions",
-      value: failedSubmissionsCount,
-      change: failedSubmissionsCount > 0 ? "Logged errors" : "Errors clear",
-      isGrowth: failedSubmissionsCount === 0,
-      color: failedSubmissionsCount > 0 ? "border-l-red-500 text-red-600 bg-red-50/20" : "border-l-slate-300 text-slate-500 bg-slate-50/10",
-      icon: ShieldAlert
+      title: "Youth & Corps",
+      value: nyscCount + studentCount + teenCount,
+      change: "Students, Corps & Teens",
+      color: "border-l-amber-500 text-amber-600 bg-amber-50/20",
+      icon: GraduationCap
     },
     {
       title: "Approved Mentors",
       value: mentorCount,
-      change: "Stable",
-      isGrowth: true,
+      change: "Active mentors",
       color: "border-l-purple-500 text-purple-600 bg-purple-50/20",
       icon: MapPin
     }
@@ -125,31 +112,45 @@ export default function DashboardOverview({
 
   return (
     <div className="space-y-8 animate-[fadeIn_0.2s_ease-out]">
-      
-      {/* 1. Welcoming Hero Restructure */}
+
+      {/* 1. Welcoming Hero */}
       <div className="bg-[#0A1A14] bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-[#133F31] via-[#0A1A14] to-[#040C0A] text-white p-6 sm:p-8 rounded-[2rem] border border-[#152e25] relative overflow-hidden flex flex-col md:flex-row justify-between items-start md:items-center gap-6 shadow-xl shadow-emerald-990/5">
         <div className="absolute top-0 right-0 w-80 h-80 bg-emerald-700/10 rounded-full blur-[80px] pointer-events-none" />
         <div className="space-y-2 text-left relative z-10 max-w-xl">
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-400/10 text-amber-300 rounded-full border border-amber-400/20 text-[10px] font-black tracking-widest uppercase">
-              <Sparkles size={10} className="text-amber-400" />
-              ADMIN EXECUTIVE CENTRE
-            </div>
-            {emailUsername && (
-              <span className="inline-flex items-center px-2.5 py-0.5 bg-white/10 text-emerald-300 rounded-full border border-white/10 text-[10px] font-mono font-bold">
-                {emailUsername}
-              </span>
-            )}
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-400/10 text-amber-300 rounded-full border border-amber-400/20 text-[10px] font-black tracking-widest uppercase">
+            <Sparkles size={10} className="text-amber-400" />
+            ADMIN EXECUTIVE CENTRE
           </div>
           <h2 className="text-xl sm:text-2xl font-black tracking-tight font-display text-slate-100">
             Welcome, {welcomeName}
           </h2>
           <p className="text-xs text-slate-400 font-medium leading-relaxed">
-            Here is your live operations overview for today. Real-time registries stream synchronization is active, allowing you to manage candidate credentials, review dossiers, inspect check-ins, and authorize permissions.
+            Manage G3 Summit participants, CII and RMA registrations, Google Meet sessions, team roles, and announcements from one place.
           </p>
         </div>
 
-        <div className="flex gap-2.5 relative z-10 w-full sm:w-auto shrink-0">
+        <div className="flex flex-wrap gap-2.5 relative z-10 w-full sm:w-auto shrink-0">
+          <button
+            onClick={() => onNavigateTab("reg-g3")}
+            className="flex-1 sm:flex-none px-4 py-2.5 bg-orange-500 hover:bg-orange-400 text-white font-black rounded-xl text-2xs uppercase tracking-widest transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-md shadow-orange-500/25"
+          >
+            <Sparkles size={12} className="stroke-[2.5]" />
+            <span>G3 Summit</span>
+            <span className="px-1.5 py-0.5 bg-black/25 rounded-md font-mono text-[10px] leading-none">
+              {g3Count}
+            </span>
+          </button>
+
+          {isSuperAdmin && (
+            <button
+              onClick={() => onNavigateTab("security")}
+              className="flex-1 sm:flex-none px-4 py-2.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 font-black rounded-xl text-2xs uppercase tracking-widest transition-all cursor-pointer flex items-center justify-center gap-1.5 border border-emerald-400/30"
+            >
+              <ShieldAlert size={12} />
+              Core Team Roles
+            </button>
+          )}
+
           <button
             onClick={onQuickCreateMember}
             className="flex-1 sm:flex-none px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-2xs uppercase tracking-widest transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-md shadow-amber-400/15"
@@ -157,7 +158,7 @@ export default function DashboardOverview({
             <Users size={12} className="stroke-[2.5]" />
             New Dossier
           </button>
-          
+
           <button
             onClick={onQuickCreateAnnouncement}
             className="flex-1 sm:flex-none px-4 py-2.5 bg-white/10 hover:bg-white/15 text-slate-100 font-black rounded-xl text-2xs uppercase tracking-widest transition-all cursor-pointer flex items-center justify-center gap-1.5 border border-white/10"
@@ -175,7 +176,7 @@ export default function DashboardOverview({
           return (
             <div 
               key={idx} 
-              className={`p-4 rounded-2xl bg-white/75 dark:bg-[#141E1A]/45 border border-slate-150 dark:border-slate-800/80 shadow-xs flex flex-col justify-between glass-premium premium-card-glow border-l-4 ${kpi.color} text-left cursor-pointer`}
+              className={`p-4 rounded-2xl bg-white/75 dark:bg-[#141E1A]/45 border border-slate-150 dark:border-slate-800/80 shadow-xs flex flex-col justify-between glass-premium premium-card-glow border-l-4 ${kpi.color} text-left`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-black text-slate-400 dark:text-slate-450 uppercase tracking-wider font-sans truncate pr-1">
@@ -199,9 +200,9 @@ export default function DashboardOverview({
         })}
       </div>
 
-      {/* 3. Middle Section: Distribution Charts & Activity widgets */}
+      {/* 3. Middle Section: Distribution Charts & Action Center */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
+
         {/* Analytics Distribution Graphs (takes 2 cols) */}
         <div className="lg:col-span-2 space-y-4 text-left">
           <div className="flex justify-between items-center bg-white/75 dark:bg-[#141E1A]/40 p-4 rounded-xl border border-slate-150 dark:border-slate-800 glass-premium">
@@ -222,10 +223,10 @@ export default function DashboardOverview({
           />
         </div>
 
-        {/* Action Center, Pending verification and Quick alerts (takes 1 col) */}
+        {/* Action Center: Pending Verifications & Quick Launch Shortcuts (takes 1 col) */}
         <div className="space-y-6 text-left">
-          
-          {/* Admin Alerts & Pending Approvals */}
+
+          {/* Pending Verifications */}
           <div className="bg-white/75 dark:bg-[#141E1A]/40 p-5 rounded-2xl border border-slate-150 dark:border-slate-800 glass-premium shadow-xs space-y-4">
             <div className="border-b border-slate-100 dark:border-slate-800 pb-2 flex justify-between items-center">
               <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-1.5">
@@ -239,7 +240,7 @@ export default function DashboardOverview({
 
             {pendingApprovals.length === 0 ? (
               <div className="py-6 text-center text-slate-400 dark:text-slate-500 bg-slate-50/50 dark:bg-slate-900/20 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-2xs">
-                All receipts verified. No pending approvals found!
+                All receipts verified. No pending approvals found.
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -266,19 +267,39 @@ export default function DashboardOverview({
             )}
           </div>
 
-          {/* Quick Actions Center */}
+          {/* Quick Launch Shortcuts */}
           <div className="bg-white/75 dark:bg-[#141E1A]/40 p-5 rounded-2xl border border-slate-150 dark:border-slate-800 glass-premium shadow-xs space-y-4">
             <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white border-b border-slate-100 dark:border-slate-800 pb-2">
               QUICK LAUNCH SHORTCUTS
             </h4>
             <div className="grid grid-cols-2 gap-2">
               <button
+                onClick={() => onNavigateTab("reg-g3")}
+                className="col-span-2 p-3 bg-orange-50 dark:bg-orange-950/30 hover:bg-orange-100/80 dark:hover:bg-orange-950/50 border border-orange-200 dark:border-orange-800/70 rounded-xl transition-all cursor-pointer text-left flex items-center justify-between gap-2 premium-card-glow"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-orange-500 text-white flex items-center justify-center shrink-0">
+                    <Sparkles size={15} />
+                  </div>
+                  <div>
+                    <span className="text-2xs font-black uppercase tracking-wide text-orange-950 dark:text-orange-200 block">
+                      G3 Summit 2026/2027
+                    </span>
+                    <span className="text-[9.5px] text-orange-700 dark:text-orange-300/80 font-mono">
+                      {g3Count} registered • Manage &amp; Broadcast
+                    </span>
+                  </div>
+                </div>
+                <ChevronRight size={14} className="text-orange-600 shrink-0" />
+              </button>
+
+              <button
                 onClick={() => onNavigateTab("reg-cii")}
                 className="p-3 bg-slate-50 dark:bg-slate-900/30 hover:bg-[#FAF8F3] dark:hover:bg-[#141E1A]/60 border border-slate-200 dark:border-slate-800 hover:border-[#103D2E]/35 rounded-xl transition-all cursor-pointer text-left premium-card-glow"
               >
                 <Users size={16} className="text-[#103D2E] dark:text-amber-500 mb-2" />
-                <span className="text-2xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-white block animate-pulse">Registry</span>
-                <span className="text-[9px] text-slate-450 dark:text-slate-400 font-mono">Dossier logs</span>
+                <span className="text-2xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-white block">Registry</span>
+                <span className="text-[9px] text-slate-450 dark:text-slate-400 font-mono">Dossier records</span>
               </button>
 
               <button
@@ -287,71 +308,27 @@ export default function DashboardOverview({
               >
                 <Activity size={16} className="text-[#E76F51] mb-2" />
                 <span className="text-2xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-white block">Guestbook</span>
-                <span className="text-[9px] text-slate-450 dark:text-slate-400 font-mono">Check ins stream</span>
+                <span className="text-[9px] text-slate-450 dark:text-slate-400 font-mono">Visitor check-ins</span>
               </button>
 
-              <button
-                onClick={() => onNavigateTab("security")}
-                className="p-3 bg-slate-50 dark:bg-slate-900/30 hover:bg-[#FAF8F3] dark:hover:bg-[#141E1A]/60 border border-slate-200 dark:border-slate-800 hover:border-[#103D2E]/35 rounded-xl transition-all cursor-pointer text-left premium-card-glow"
-              >
-                <ShieldAlert size={16} className="text-indigo-505 mb-2" />
-                <span className="text-2xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-white block">Access Control</span>
-                <span className="text-[9px] text-slate-450 dark:text-slate-400 font-mono">Admin credentials</span>
-              </button>
+              {isSuperAdmin && (
+                <button
+                  onClick={() => onNavigateTab("security")}
+                  className="p-3 bg-slate-50 dark:bg-slate-900/30 hover:bg-[#FAF8F3] dark:hover:bg-[#141E1A]/60 border border-slate-200 dark:border-slate-800 hover:border-[#103D2E]/35 rounded-xl transition-all cursor-pointer text-left premium-card-glow"
+                >
+                  <ShieldAlert size={16} className="text-indigo-505 mb-2" />
+                  <span className="text-2xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-white block">Core Team Roles</span>
+                  <span className="text-[9px] text-slate-450 dark:text-slate-400 font-mono">Accounts &amp; roles</span>
+                </button>
+              )}
 
               <button
                 onClick={() => onNavigateTab("settings")}
-                className="p-3 bg-slate-50 dark:bg-slate-900/30 hover:bg-[#FAF8F3] dark:hover:bg-[#141E1A]/60 border border-slate-200 dark:border-slate-800 hover:border-[#103D2E]/35 rounded-xl transition-all cursor-pointer text-left premium-card-glow"
+                className={`p-3 bg-slate-50 dark:bg-slate-900/30 hover:bg-[#FAF8F3] dark:hover:bg-[#141E1A]/60 border border-slate-200 dark:border-slate-800 hover:border-[#103D2E]/35 rounded-xl transition-all cursor-pointer text-left premium-card-glow ${!isSuperAdmin ? "col-span-2" : ""}`}
               >
                 <Volume2 size={16} className="text-amber-500 mb-2" />
                 <span className="text-2xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-white block">Banner Ticker</span>
-                <span className="text-[9px] text-slate-450 dark:text-slate-400 font-mono">Marquee configurations</span>
-              </button>
-            </div>
-          </div>
-
-          {/* PRD Spec Card - Styled with premium-animated-gradient and premium glow */}
-          <div className="premium-animated-gradient p-5 rounded-2xl text-white space-y-4 shadow-xl premium-card-glow text-left border-0 relative overflow-hidden">
-            <p className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-white/20 text-white rounded font-mono text-[9px] font-black uppercase tracking-wider">
-              SUITE SPECIFICATIONS
-            </p>
-            <div>
-              <h4 className="text-xs font-black uppercase tracking-wider text-amber-300 font-display">
-                Product Requirements Doc (PRD)
-              </h4>
-              <p className="text-[10.5px] text-white/80 leading-relaxed font-normal mt-1">
-                Review or export complete architectural boundaries and functional specs for public screens and administration consoles.
-              </p>
-            </div>
-            
-            <div className="pt-1 flex gap-2 w-full">
-              <button
-                onClick={() => {
-                  try {
-                    const blob = new Blob([SYSTEM_PRD_DOCUMENT], { type: "text/markdown;charset=utf-8;" });
-                    const url = URL.createObjectURL(blob);
-                    const link = document.createElement("a");
-                    link.href = url;
-                    link.setAttribute("download", "RMA_CII_Product_Requirements_Document.md");
-                    document.body.appendChild(link);
-                    link.click();
-                    document.body.removeChild(link);
-                  } catch (e) {
-                    console.error("Error compiling and downloading PRD", e);
-                  }
-                }}
-                className="flex-1 py-2 bg-white text-slate-950 font-black rounded-lg text-[9.5px] uppercase tracking-wider cursor-pointer text-center inline-flex items-center justify-center gap-1 transition-all shadow-md font-mono"
-              >
-                <Download size={11} className="stroke-[2.5]" />
-                Download PRD
-              </button>
-              
-              <button
-                onClick={() => onNavigateTab("prd-doc")}
-                className="flex-1 py-2 bg-white/10 hover:bg-white/20 text-white font-black rounded-lg text-[9.5px] uppercase tracking-wider cursor-pointer text-center inline-flex items-center justify-center gap-1 transition-all border border-white/25 font-mono"
-              >
-                <FileText size={11} />
-                Open Document
+                <span className="text-[9px] text-slate-450 dark:text-slate-400 font-mono">Site announcements</span>
               </button>
             </div>
           </div>
@@ -359,92 +336,75 @@ export default function DashboardOverview({
         </div>
       </div>
 
-      {/* 4. Bottom Section: Modern Activity Feeds & Live website checkins overview */}
+      {/* 4. Bottom Section: Recent Registrations & Visitor Guestbook */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        
-        {/* System Activity Panel (Replacing the raw Terminal logs aesthetic on home) */}
+
+        {/* Recent Registrations */}
         <div className="bg-white p-5 rounded-2xl border border-slate-150 shadow-xs space-y-4 text-left">
           <div className="border-b border-slate-100 pb-2 flex justify-between items-center">
             <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5 font-sans">
-              <Clock size={14} className="text-indigo-500" />
-              SYSTEM ACTIVITY TIMELINE
+              <Users size={14} className="text-[#103D2E]" />
+              RECENT REGISTRATIONS
             </h4>
             <button 
-              onClick={() => onNavigateTab("activity")}
-              className="text-[10px] font-black text-slate-450 hover:text-slate-800 uppercase cursor-pointer"
+              onClick={() => onNavigateTab("reg-rma")}
+              className="text-[11px] font-black text-[#103D2E] hover:underline uppercase flex items-center gap-1 cursor-pointer"
             >
-              Audits View
+              View All
+              <ChevronRight size={12} />
             </button>
           </div>
 
-          <div className="space-y-3.5 max-h-[280px] overflow-y-auto pr-1">
-            {latestLogs.slice(0, 7).map((log, idx) => {
-              const isSecurity = log.includes("[SECURITY]");
-              const isSync = log.includes("[SYNC]") || log.includes("[REFRESH]");
-              const isCheckin = log.includes("[CHECK-IN]");
-              
-              let badgeColor = "bg-slate-100 text-slate-700";
-              let badgeText = "System";
-
-              if (isSecurity) {
-                badgeColor = "bg-rose-50 text-rose-700 border-rose-100 border";
-                badgeText = "Security";
-              } else if (isSync) {
-                badgeColor = "bg-emerald-50 text-emerald-700 border-emerald-100 border";
-                badgeText = "Database";
-              } else if (isCheckin) {
-                badgeColor = "bg-blue-50 text-blue-700 border-blue-100 border";
-                badgeText = "Guestbook";
-              }
-
-              // Strip timestamps or codes if present to make clean human-readable entries
-              const cleanLog = log.replace(/^📟\s*\[[^\]]+\]\s*/i, "")
-                                  .replace(/^⚠️\s*\[[^\]]+\]\s*/i, "")
-                                  .replace(/^🛡️\s*\[[^\]]+\]\s*/i, "")
-                                  .replace(/^👥\s*\[[^\]]+\]\s*/i, "")
-                                  .replace(/^🌐\s*\[[^\]]+\]\s*/i, "");
-
-              return (
-                <div key={idx} className="flex gap-3 text-xs">
-                  <div className="flex flex-col items-center shrink-0">
-                    <span className="w-2 h-2 rounded-full bg-slate-350 mt-1.5 relative z-10"></span>
-                    {idx < 6 && <span className="w-[1.5px] h-full bg-slate-200 mt-1"></span>}
+          {recentRegistrations.length === 0 ? (
+            <div className="py-12 text-center text-slate-400 border border-dashed border-slate-200 rounded-2xl bg-slate-50/20 text-xs">
+              No registrations recorded yet.
+            </div>
+          ) : (
+            <div className="space-y-3 max-h-[280px] overflow-y-auto pr-1">
+              {recentRegistrations.map((reg) => (
+                <div
+                  key={reg.id}
+                  className="flex justify-between items-center gap-3 p-2.5 rounded-xl hover:bg-slate-50/70 border border-transparent hover:border-slate-100 transition-all"
+                >
+                  <div className="min-w-0">
+                    <p className="font-extrabold text-slate-900 text-xs truncate">
+                      {reg.fullName}
+                    </p>
+                    <p className="text-[10px] text-slate-500 font-medium truncate mt-0.5">
+                      {(reg.programName || reg.profileType || "Member").toUpperCase()}
+                      {reg.location ? ` • ${reg.location}` : ""}
+                    </p>
                   </div>
-                  <div className="flex-1 pb-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded ${badgeColor}`}>
-                        {badgeText}
-                      </span>
-                      <span className="text-[10.5px] text-slate-800 font-semibold leading-normal">
-                        {cleanLog}
-                      </span>
-                    </div>
-                  </div>
+                  <span className="text-[9.5px] font-mono text-slate-400 shrink-0 font-bold whitespace-nowrap">
+                    {reg.registeredAt
+                      ? new Date(reg.registeredAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+                      : "Recent"}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Dynamic Guestbook check-ins stream (Interactive overview) */}
+        {/* Visitor Guestbook Stream */}
         <div className="bg-white p-5 rounded-2xl border border-slate-150 shadow-xs space-y-4 text-left">
           <div className="border-b border-slate-100 pb-2 flex justify-between items-center">
-            <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5 font-sans animate-pulse">
-              <span className="inline-block w-2.5 h-2.5 bg-[#2ECC71] rounded-full"></span>
-              LIVE VISITOR GUESTBOOK STREAM
+            <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5 font-sans">
+              <Activity size={14} className="text-[#103D2E]" />
+              VISITOR GUESTBOOK
             </h4>
             <button 
               onClick={() => onNavigateTab("visitors-live")}
               className="text-[11px] font-black text-[#103D2E] hover:underline uppercase flex items-center gap-1 cursor-pointer"
             >
-              Sign guestbook
+              View Guestbook
               <ChevronRight size={12} />
             </button>
           </div>
 
           {visitorCheckins.length === 0 ? (
             <div className="py-12 text-center text-slate-400 border border-dashed border-slate-200 rounded-2xl bg-slate-50/20 text-xs">
-              No active website visitor signatures found. Submit checks using the Top Quick Actions to test.
+              No active website visitor check-ins found.
             </div>
           ) : (
             <div className="space-y-3.5 max-h-[280px] overflow-y-auto pr-1">
@@ -453,19 +413,16 @@ export default function DashboardOverview({
                   key={item.id} 
                   className="flex justify-between items-start gap-4 p-2.5 rounded-xl hover:bg-slate-50/50 border border-transparent hover:border-slate-100 transition-all"
                 >
-                  <div className="flex gap-2.5">
-                    <span className="text-base">👋</span>
-                    <div>
-                      <p className="font-extrabold text-[#103D2E] text-xs shrink-0 flex items-center gap-1.5">
-                        {item.name}
-                        <span className="font-normal text-[9.5px] text-slate-400 font-mono uppercase">
-                          ({item.deviceType.split(" - ")[0]})
-                        </span>
-                      </p>
-                      <p className="text-[11px] text-slate-500 font-medium mt-1 italic">
-                        &ldquo;{item.purpose}&rdquo;
-                      </p>
-                    </div>
+                  <div className="min-w-0">
+                    <p className="font-extrabold text-[#103D2E] text-xs flex items-center gap-1.5">
+                      {item.name}
+                      <span className="font-normal text-[9.5px] text-slate-400 font-mono uppercase">
+                        ({item.deviceType.split(" - ")[0]})
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-500 font-medium mt-1 italic">
+                      &ldquo;{item.purpose}&rdquo;
+                    </p>
                   </div>
                   <span className="text-[9.5px] font-mono text-slate-400 shrink-0 font-bold whitespace-nowrap">
                     {new Date(item.checkedInAt).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}

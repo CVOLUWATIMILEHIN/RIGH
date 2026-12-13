@@ -44,6 +44,7 @@ export default function AdminTeenBootcamp() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [selectedReg, setSelectedReg] = useState<BootcampRegistration | null>(null);
+  const [configNotice, setConfigNotice] = useState<{ text: string; type: "success" | "error" } | null>(null);
 
   // Edit Facilitator Modal
   const [editingFacilitator, setEditingFacilitator] = useState<BootcampFacilitator | null>(null);
@@ -80,10 +81,10 @@ export default function AdminTeenBootcamp() {
     setSaving(true);
     try {
       await saveTeenBootcampConfig(config);
-      alert("Bootcamp microsite configuration saved successfully!");
-    } catch (e) {
-      console.error(e);
-      alert("Error saving configuration.");
+      setConfigNotice({ text: "Bootcamp microsite configuration saved successfully!", type: "success" });
+      setTimeout(() => setConfigNotice(null), 4000);
+    } catch {
+      setConfigNotice({ text: "Unable to save configuration right now. Please try again.", type: "error" });
     } finally {
       setSaving(false);
     }
@@ -176,6 +177,24 @@ export default function AdminTeenBootcamp() {
           </button>
         </div>
       </div>
+
+      {configNotice && (
+        <div
+          className={`p-3.5 rounded-2xl border flex items-center justify-between gap-2 text-xs font-bold ${
+            configNotice.type === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-rose-50 border-rose-200 text-rose-800"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {configNotice.type === "success" ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+            {configNotice.text}
+          </span>
+          <button onClick={() => setConfigNotice(null)} className="opacity-60 hover:opacity-100 cursor-pointer">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Navigation Sub-Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 overflow-x-auto pb-2 text-xs font-bold">

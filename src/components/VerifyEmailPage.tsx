@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect } from "react";
+import { getSafeErrorMessage } from "../lib/errorMask";
 import { 
   Mail, 
   ExternalLink, 
@@ -179,7 +180,7 @@ export default function VerifyEmailPage({ onNavigate, userEmail }: VerifyEmailPa
         setMessage({ text: "No active user session detected. Please log in.", type: "error" });
       }
     } catch (err: any) {
-      setMessage({ text: err.message || "Failed to check verification status.", type: "error" });
+      setMessage({ text: getSafeErrorMessage(err, "Unable to check verification status right now."), type: "error" });
     }
     setIsChecking(false);
   };
@@ -268,7 +269,7 @@ export default function VerifyEmailPage({ onNavigate, userEmail }: VerifyEmailPa
         type: "success" 
       });
     } catch (err: any) {
-      setMessage({ text: err.message || "Failed to resend verification email.", type: "error" });
+      setMessage({ text: getSafeErrorMessage(err, "Unable to resend verification email right now. Please try again."), type: "error" });
     }
     setIsResending(false);
   };

@@ -9,6 +9,15 @@ import {
   setDoc,
   deleteDoc
 } from "firebase/firestore";
+import {
+  applyApiSecurityHeaders,
+  deleteFirestoreDocRest,
+  extractFirebaseIdToken,
+  requireAdminRequest,
+  safeJsonParseBody,
+  sendMaskedError,
+  upsertFirestoreDocRest
+} from "./_security.js";
 
 const FIREBASE_CONFIG = {
   projectId: "rightmind-african-hub",
@@ -146,36 +155,32 @@ function sanitizeVolunteerRecord(row, publicOnly = false) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  applyApiSecurityHeaders(req, res, "GET, POST, PUT, DELETE, OPTIONS");
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   const db = getServerFirestore();
   const supa = await resolveSupabaseClients(db);
 
   try {
-    // =========================================================================
-    // GET: Retrieve Volunteers (Public Published Only or Full CMS List)
-    // =========================================================================
     if (req.method === "GET") {
-      const publicOnly =
+      const admin = await requireAdminRequest(req, null, FIREBASE_CONFIG.apiKey);
+      const requestedPublic =
         req.query?.publicOnly === "true" ||
         req.query?.publicOnly === "1" ||
         req.query?.published === "true" ||
         req.query?.published === "1";
 
+      // Non-admin callers are strictly locked to published public profiles (no emails, no drafts, no keys)
+      const publicOnly = !admin.authorized || requestedPublic;
+
       const mergedMap = new Map();
       const deletedIds = new Set();
       let supabaseFetched = false;
       let firestoreFetched = false;
-      let supabaseError = null;
 
-      // 1. Read from Cloud Firestore first (tracks both active records and _deleted tombstones)
       if (db) {
         try {
           const snap = await getDocs(collection(db, "volunteers"));
@@ -196,11 +201,10 @@ export default async function handler(req, res) {
             }
           });
         } catch (fbErr) {
-          console.warn("[/api/volunteers] Firestore GET warning:", fbErr?.message || fbErr);
+          console.error("[/api/volunteers] Firestore GET internal error:", fbErr?.message || fbErr);
         }
       }
 
-      // 2. Read from Supabase `volunteers` table
       if (supa.configured && supa.client) {
         try {
           const publicCols =
@@ -218,7 +222,7 @@ export default async function handler(req, res) {
 
           const { data, error } = await query;
           if (error) {
-            supabaseError = error.message;
+            console.error("[/api/volunteers] Supabase GET internal error:", error.message);
           } else if (Array.isArray(data)) {
             supabaseFetched = true;
             for (const row of data) {
@@ -235,7 +239,7 @@ export default async function handler(req, res) {
             }
           }
         } catch (sErr) {
-          supabaseError = sErr?.message || "Supabase query error";
+          console.error("[/api/volunteers] Supabase GET exception:", sErr?.message || sErr);
         }
       }
 
@@ -248,45 +252,59 @@ export default async function handler(req, res) {
       return res.status(200).json({
         volunteers,
         supabaseConfigured: supa.configured,
-        supabaseUrl: supa.publicUrl,
-        supabaseAnonKey: supa.publicAnonKey,
+        ...(admin.authorized
+          ? {
+              supabaseUrl: supa.publicUrl,
+              supabaseAnonKey: supa.publicAnonKey
+            }
+          : {}),
         sources: {
           supabase: supabaseFetched,
           firestore: firestoreFetched
-        },
-        supabaseError
+        }
       });
     }
 
-    // =========================================================================
-    // POST / PUT: Save Volunteer Record (or Save Runtime Supabase Config)
-    // =========================================================================
     if (req.method === "POST" || req.method === "PUT") {
-      const body =
-        typeof req.body === "string"
-          ? JSON.parse(req.body || "{}")
-          : req.body || {};
+      const body = safeJsonParseBody(req.body);
+      if (!body) {
+        return sendMaskedError(res, 400, "Invalid request format.");
+      }
 
-      // Allow admin to save shared Supabase URL + Anon Key in Cloud Settings so all devices connect
+      const admin = await requireAdminRequest(req, body, FIREBASE_CONFIG.apiKey);
+      if (!admin.authorized || !admin.canWrite) {
+        return sendMaskedError(res, 401, "Administrator authorization required.");
+      }
+
+      const fbIdToken = extractFirebaseIdToken(req, body);
+
       if (body.action === "save_supabase_config") {
+        if (!admin.isSuperAdmin) {
+          return sendMaskedError(res, 403, "Access denied.");
+        }
         const nextUrl = String(body.supabaseUrl || "").trim();
         const nextKey = String(body.supabaseAnonKey || "").trim();
-        if (!nextUrl.startsWith("http") || !nextKey) {
-          return res.status(400).json({
-            success: false,
-            error: "Please provide a valid Supabase Project URL (https://...) and Anon/Publishable Key."
-          });
+        if (!nextUrl.startsWith("https://") || !nextKey) {
+          return sendMaskedError(res, 400, "Please provide a valid HTTPS URL and public key.");
         }
-        if (db) {
-          await setDoc(
-            doc(db, "settings", "supabase_config"),
-            {
-              supabaseUrl: nextUrl,
-              supabaseAnonKey: nextKey,
-              updatedAt: new Date().toISOString()
-            },
-            { merge: true }
+        const supaConfigPayload = {
+          supabaseUrl: nextUrl,
+          supabaseAnonKey: nextKey,
+          updatedAt: new Date().toISOString()
+        };
+        let savedCfg = false;
+        if (fbIdToken) {
+          savedCfg = await upsertFirestoreDocRest(
+            FIREBASE_CONFIG.projectId,
+            FIREBASE_CONFIG.firestoreDatabaseId,
+            "settings",
+            "supabase_config",
+            supaConfigPayload,
+            fbIdToken
           );
+        }
+        if (!savedCfg && db) {
+          await setDoc(doc(db, "settings", "supabase_config"), supaConfigPayload, { merge: true }).catch(() => null);
         }
         return res.status(200).json({
           success: true,
@@ -297,10 +315,7 @@ export default async function handler(req, res) {
 
       const rawVolunteer = body.volunteer || body;
       if (!rawVolunteer || !rawVolunteer.id || !rawVolunteer.full_name) {
-        return res.status(400).json({
-          success: false,
-          error: "Invalid volunteer payload: id and full_name are required."
-        });
+        return sendMaskedError(res, 400, "Volunteer ID and full name are required.");
       }
 
       const nowIso = new Date().toISOString();
@@ -315,9 +330,7 @@ export default async function handler(req, res) {
 
       let supabaseSynced = false;
       let firestoreSynced = false;
-      let supabaseError = null;
 
-      // 1. Persist to Supabase `volunteers` table
       if (supa.configured && supa.client) {
         try {
           const supaPayload = {
@@ -353,17 +366,26 @@ export default async function handler(req, res) {
           }
 
           if (error) {
-            supabaseError = error.message;
+            console.error("[/api/volunteers] Supabase upsert internal error:", error.message);
           } else {
             supabaseSynced = true;
           }
         } catch (sErr) {
-          supabaseError = sErr?.message || "Supabase upsert exception";
+          console.error("[/api/volunteers] Supabase upsert exception:", sErr?.message || sErr);
         }
       }
 
-      // 2. Persist to Cloud Firestore `volunteers` collection
-      if (db) {
+      if (fbIdToken) {
+        firestoreSynced = await upsertFirestoreDocRest(
+          FIREBASE_CONFIG.projectId,
+          FIREBASE_CONFIG.firestoreDatabaseId,
+          "volunteers",
+          record.id,
+          { ...record, _deleted: false },
+          fbIdToken
+        );
+      }
+      if (!firestoreSynced && db) {
         try {
           await setDoc(doc(db, "volunteers", record.id), {
             ...record,
@@ -371,7 +393,7 @@ export default async function handler(req, res) {
           });
           firestoreSynced = true;
         } catch (fbErr) {
-          console.warn("[/api/volunteers] Firestore POST error:", fbErr?.message || fbErr);
+          console.error("[/api/volunteers] Firestore POST error:", fbErr?.message || fbErr);
         }
       }
 
@@ -379,69 +401,75 @@ export default async function handler(req, res) {
         success: supabaseSynced || firestoreSynced,
         supabaseSynced,
         firestoreSynced,
-        supabaseError,
         volunteer: record
       });
     }
 
-    // =========================================================================
-    // DELETE: Remove Volunteer Record from Supabase & Cloud Firestore
-    // =========================================================================
     if (req.method === "DELETE") {
-      const body =
-        typeof req.body === "string"
-          ? JSON.parse(req.body || "{}")
-          : req.body || {};
+      const body = safeJsonParseBody(req.body);
+      if (!body) {
+        return sendMaskedError(res, 400, "Invalid request format.");
+      }
+
+      const admin = await requireAdminRequest(req, body, FIREBASE_CONFIG.apiKey);
+      if (!admin.authorized || !admin.canWrite) {
+        return sendMaskedError(res, 401, "Administrator authorization required.");
+      }
+
       const id = req.query?.id || body.id;
       const photoPath = req.query?.photoPath || body.photoPath;
 
-      if (!id) {
-        return res.status(400).json({ success: false, error: "Volunteer id is required." });
+      if (!id || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(String(id))) {
+        return sendMaskedError(res, 400, "Valid volunteer ID is required.");
       }
 
       let supabaseDeleted = false;
       let firestoreDeleted = false;
-      let supabaseError = null;
 
       if (supa.configured && supa.client) {
         try {
-          if (photoPath && String(photoPath).startsWith("volunteers/")) {
+          if (photoPath && String(photoPath).startsWith("volunteers/") && !String(photoPath).includes("..")) {
             await supa.client.storage.from("cms-media").remove([String(photoPath)]).catch(() => null);
           }
           const { error } = await supa.client.from("volunteers").delete().eq("id", String(id));
           if (error) {
-            supabaseError = error.message;
+            console.error("[/api/volunteers] Supabase delete internal error:", error.message);
           } else {
             supabaseDeleted = true;
           }
         } catch (sErr) {
-          supabaseError = sErr?.message || "Supabase delete error";
+          console.error("[/api/volunteers] Supabase delete exception:", sErr?.message || sErr);
         }
       }
 
-      if (db) {
+      const fbIdTokenDel = extractFirebaseIdToken(req, body);
+      if (fbIdTokenDel) {
+        firestoreDeleted = await deleteFirestoreDocRest(
+          FIREBASE_CONFIG.projectId,
+          FIREBASE_CONFIG.firestoreDatabaseId,
+          "volunteers",
+          String(id),
+          fbIdTokenDel
+        );
+      }
+      if (!firestoreDeleted && db) {
         try {
           await deleteDoc(doc(db, "volunteers", String(id)));
           firestoreDeleted = true;
         } catch (fbErr) {
-          console.warn("[/api/volunteers] Firestore DELETE error:", fbErr?.message || fbErr);
+          console.error("[/api/volunteers] Firestore DELETE error:", fbErr?.message || fbErr);
         }
       }
 
       return res.status(200).json({
         success: supabaseDeleted || firestoreDeleted,
         supabaseDeleted,
-        firestoreDeleted,
-        supabaseError
+        firestoreDeleted
       });
     }
 
-    return res.status(405).json({ error: "Method not allowed" });
+    return sendMaskedError(res, 405, "Request method not allowed.");
   } catch (err) {
-    console.error("[/api/volunteers] Unexpected error:", err);
-    return res.status(500).json({
-      success: false,
-      error: err?.message || "Internal server error"
-    });
+    return sendMaskedError(res, 500, "Unable to process request right now.", "VolunteersAPI", err);
   }
 }

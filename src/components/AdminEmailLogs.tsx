@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Mail, RefreshCw, Send, ShieldAlert, Search, ClipboardList, Calendar, Filter, CheckCircle2, XCircle, FileText, ExternalLink, AlertTriangle } from "lucide-react";
+import { Mail, RefreshCw, Send, ShieldAlert, Search, ClipboardList, Calendar, Filter, CheckCircle2, XCircle, FileText, ExternalLink } from "lucide-react";
 import { getEmailLogs, EmailLog, saveRegistration } from "../lib/db";
+import { getAdminAuthHeaders, getSafeErrorMessage } from "../lib/errorMask";
 
 interface AdminEmailLogsProps {
   onLogAction: (msg: string) => void;
@@ -66,7 +67,7 @@ export const AdminEmailLogs: React.FC<AdminEmailLogsProps> = ({ onLogAction }) =
     } catch (err: any) {
       setQuickStatus({
         ok: false,
-        msg: err?.message || "Failed to trigger confirmation email.",
+        msg: getSafeErrorMessage(err, "Failed to trigger confirmation email."),
         gmailUrl: gmailComposeUrl
       });
     } finally {
@@ -96,21 +97,21 @@ export const AdminEmailLogs: React.FC<AdminEmailLogsProps> = ({ onLogAction }) =
     try {
       const response = await fetch("/api/email/retry-log", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ logId }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (response.ok && data.success) {
         onLogAction(`✓ [EMAIL SERVICE] Email trace retry completed successfully match ID: ${logId}`);
         await fetchLogs();
       } else {
-        const errorMsg = data.error || "Mail transmission declined by backend.";
-        onLogAction(`❌ [EMAIL SERVICE] Re-dispatch failed for log ID ${logId}. Error: ${errorMsg}`);
+        const errorMsg = getSafeErrorMessage(data?.error, "Unable to resend email right now.");
+        onLogAction(`❌ [EMAIL SERVICE] Re-dispatch failed for log ID ${logId}: ${errorMsg}`);
       }
     } catch (err: any) {
-      console.error("Exception of email dispatch:", err);
-      onLogAction(`❌ [EMAIL SERVICE] Network crash re-dispatching log ${logId}: ${err.message || String(err)}`);
+      const safeMsg = getSafeErrorMessage(err, "Unable to resend email right now.");
+      onLogAction(`❌ [EMAIL SERVICE] Re-dispatch interrupted for log ${logId}: ${safeMsg}`);
     } finally {
       setRetryingLogId(null);
     }
@@ -448,21 +449,13 @@ export const AdminEmailLogs: React.FC<AdminEmailLogsProps> = ({ onLogAction }) =
                         <div className="flex flex-col items-start gap-1">
                           <span
                             className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-3xs font-black uppercase ${
-                              log.sandboxRedirectTo
-                                ? "bg-amber-50 text-amber-800 border border-amber-300"
-                                : isSuccess
+                              isSuccess
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : "bg-rose-50 text-rose-700 border border-rose-200"
                             }`}
                           >
-                            {log.sandboxRedirectTo ? (
-                              <AlertTriangle size={9} />
-                            ) : isSuccess ? (
-                              <CheckCircle2 size={9} />
-                            ) : (
-                              <XCircle size={9} />
-                            )}
-                            {log.sandboxRedirectTo ? "sandbox relay" : log.status}
+                            {isSuccess ? <CheckCircle2 size={9} /> : <XCircle size={9} />}
+                            {log.status}
                           </span>
                         </div>
                       </td>

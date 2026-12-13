@@ -1,6 +1,17 @@
 import crypto from "crypto";
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { initializeFirestore, doc, getDoc } from "firebase/firestore";
+import {
+  ANCHOR_SUPER_ADMINS,
+  applyApiSecurityHeaders,
+  fetchFirestoreDocRest,
+  readLocalAdminOpsStore,
+  safeJsonParseBody,
+  sendMaskedError,
+  signAdminSessionToken,
+  signInFirebaseEmailPassword,
+  verifyMasterAdminSha256
+} from "../_security.js";
 
 const FIREBASE_CONFIG = {
   projectId: "rightmind-african-hub",
@@ -28,23 +39,6 @@ function getServerFirestore() {
   }
 }
 
-const ANCHOR_SUPER_ADMINS = new Set([
-  "olosundelouis@gmail.com"
-]);
-
-const ADMIN_TOKEN_SECRET =
-  process.env.ADMIN_SESSION_SECRET ||
-  process.env.ADMIN_TOKEN_SECRET ||
-  crypto.createHash("sha256").update("rma-hub-sovereign-hmac-key-2026").digest("hex");
-
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-
-function hashPasswordScrypt(password, saltHex) {
-  const salt = saltHex || crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
-  return { salt, hash };
-}
-
 function verifyPasswordScrypt(password, salt, expectedHash) {
   try {
     const derivedKey = crypto.scryptSync(password, salt, 64);
@@ -56,148 +50,141 @@ function verifyPasswordScrypt(password, salt, expectedHash) {
   }
 }
 
-const defaultMasterPassword = process.env.ADMIN_PASSWORD || "RMAAdmin2026";
-const masterPasswordHashes = [
-  defaultMasterPassword,
-  defaultMasterPassword.toLowerCase(),
-  "RMAAdmin2026",
-  "rmaadmin2026",
-  "RMA2026",
-  "rma2026",
-  "RMA2026Admin",
-  "rma2026admin",
-  "Admin2026",
-  "admin2026"
-].map((pw) => hashPasswordScrypt(pw));
-
-function isMasterAdminPassword(candidate) {
-  const trimmed = String(candidate || "").trim();
-  const lowered = trimmed.toLowerCase();
-  for (const entry of masterPasswordHashes) {
-    if (
-      verifyPasswordScrypt(trimmed, entry.salt, entry.hash) ||
-      verifyPasswordScrypt(lowered, entry.salt, entry.hash)
-    ) {
-      return true;
-    }
-  }
-  return false;
+function verifyConfiguredAdminPassword(candidate) {
+  const configured = (process.env.ADMIN_PASSWORD || "").trim();
+  if (!configured) return false;
+  const a = crypto.createHash("sha256").update(String(candidate || "").trim()).digest();
+  const b = crypto.createHash("sha256").update(configured).digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
-function signAdminSessionToken(email, role, allowedTabs, canWrite) {
-  const expiresAt = Date.now() + SESSION_TTL_MS;
-  const payload = Buffer.from(
-    JSON.stringify({ email, role, allowedTabs, canWrite, expiresAt })
-  ).toString("base64url");
-  const signature = crypto.createHmac("sha256", ADMIN_TOKEN_SECRET).update(payload).digest("base64url");
-  return { token: `${payload}.${signature}`, expiresAt };
-}
+// Generic masked credential failure message to prevent account enumeration
+const GENERIC_AUTH_FAILURE = "Invalid credentials. Please check your email and password.";
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  applyApiSecurityHeaders(req, res, "POST, OPTIONS");
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed." });
+    return sendMaskedError(res, 405, "Request method not allowed.");
   }
 
   try {
-    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
-    const inputEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    const rawEmail = inputEmail;
-    const rawPassword = typeof body.password === "string" ? body.password.trim() : "";
-
-    if (!rawEmail || !rawEmail.includes("@")) {
-      return res.status(400).json({ error: "Please enter your registered Administrator email address." });
+    const body = safeJsonParseBody(req.body);
+    if (!body) {
+      return sendMaskedError(res, 400, "Invalid request format.");
     }
 
-    if (!rawPassword) {
-      return res.status(400).json({ error: "Please provide the administrative password." });
+    const rawEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const rawPassword = typeof body.password === "string" ? body.password.trim() : "";
+
+    if (!rawEmail || !rawEmail.includes("@") || !rawPassword) {
+      return sendMaskedError(res, 400, "Please enter both your email address and password.");
     }
 
     let matchedRole = null;
     let matchedAllowedTabs = undefined;
     let matchedCanWrite = undefined;
-    let matchedFullName = undefined;
-    let emailFoundInAdminDirectory = false;
+    let matchedFullName = ANCHOR_SUPER_ADMINS.has(rawEmail) ? "Olosunde" : undefined;
+    let isSuspended = false;
+    let hasCustomPassword = false;
 
-    // 1. Check Firestore admins collection first so custom/provisioned admin credentials work on Vercel
-    const db = getServerFirestore();
-    if (db) {
-      try {
-        const snap = await getDoc(doc(db, "admins", rawEmail));
-        if (snap.exists()) {
-          const data = snap.data();
-          const hasCustomPassword = Boolean(data?.passwordHash || data?.passwordDigest);
-          if (ANCHOR_SUPER_ADMINS.has(rawEmail) || hasCustomPassword) {
-            emailFoundInAdminDirectory = true;
-            if (data?.status === "Suspended") {
-              return res.status(403).json({
-                error: "Access Revoked: Your administrator account has been suspended by the System Owner (Super Admin)."
-              });
-            }
+    const evaluateDirectoryDoc = (data, viaFirebasePasswordMatch = false) => {
+      if (!data) return;
+      if (data?.status === "Suspended") {
+        isSuspended = true;
+        return;
+      }
+      if (data?.fullName) {
+        matchedFullName = data.fullName;
+      }
+      hasCustomPassword = Boolean(data?.passwordHash || data?.passwordDigest);
 
-            if (data?.fullName) {
-              matchedFullName = data.fullName;
-            }
+      const scryptMatch =
+        data?.passwordHash &&
+        data?.passwordSalt &&
+        verifyPasswordScrypt(rawPassword, data.passwordSalt, data.passwordHash);
 
-            const candidateDigest = crypto
-              .createHash("sha256")
-              .update(`rma_sovereign_salt_2026_v1:${rawPassword}`)
-              .digest("hex");
-            const candidateLowerDigest = crypto
-              .createHash("sha256")
-              .update(`rma_sovereign_salt_2026_v1:${rawPassword.toLowerCase()}`)
-              .digest("hex");
+      const candidateDigest = crypto
+        .createHash("sha256")
+        .update(`rma_sovereign_salt_2026_v1:${rawPassword}`)
+        .digest("hex");
+      const digestMatch =
+        Boolean(data?.passwordDigest) &&
+        data.passwordDigest.length === candidateDigest.length &&
+        crypto.timingSafeEqual(Buffer.from(data.passwordDigest), Buffer.from(candidateDigest));
 
-            const scryptMatch =
-              data?.passwordHash &&
-              data?.passwordSalt &&
-              verifyPasswordScrypt(rawPassword, data.passwordSalt, data.passwordHash);
-            const digestMatch =
-              data?.passwordDigest &&
-              (data.passwordDigest === candidateDigest || data.passwordDigest === candidateLowerDigest);
+      if (
+        scryptMatch ||
+        digestMatch ||
+        viaFirebasePasswordMatch ||
+        (ANCHOR_SUPER_ADMINS.has(rawEmail) &&
+          !hasCustomPassword &&
+          (verifyConfiguredAdminPassword(rawPassword) || verifyMasterAdminSha256(rawPassword)))
+      ) {
+        matchedRole = ANCHOR_SUPER_ADMINS.has(rawEmail)
+          ? "Super Admin"
+          : data.role === "Super Admin"
+          ? "Admin"
+          : data.role || "Admin";
+        matchedAllowedTabs = Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined;
+        matchedCanWrite = typeof data.canWrite === "boolean" ? data.canWrite : true;
+      }
+    };
 
-            if (
-              scryptMatch ||
-              digestMatch ||
-              (ANCHOR_SUPER_ADMINS.has(rawEmail) && !hasCustomPassword && isMasterAdminPassword(rawPassword))
-            ) {
-              matchedRole = ANCHOR_SUPER_ADMINS.has(rawEmail) ? "Super Admin" : (data.role || "Admin");
-              matchedAllowedTabs = Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined;
-              matchedCanWrite = typeof data.canWrite === "boolean" ? data.canWrite : true;
-            }
-          }
+    // 1. Check server-side persistent hashed operator cache (.data/admin_ops.json)
+    const localOps = readLocalAdminOpsStore();
+    if (localOps[rawEmail]) {
+      evaluateDirectoryDoc(localOps[rawEmail], false);
+    }
+
+    // 2. Check Firestore via Firebase Auth signInWithPassword -> authenticated REST GET
+    // (Honors Firestore rules requiring signed-in user reading admins/{email})
+    if (!isSuspended && !matchedRole) {
+      const fbSignIn = await signInFirebaseEmailPassword(rawEmail, rawPassword, FIREBASE_CONFIG.apiKey);
+      if (fbSignIn.valid && fbSignIn.idToken) {
+        const restDoc = await fetchFirestoreDocRest(
+          FIREBASE_CONFIG.projectId,
+          FIREBASE_CONFIG.firestoreDatabaseId,
+          "admins",
+          rawEmail,
+          fbSignIn.idToken
+        );
+        if (restDoc) {
+          evaluateDirectoryDoc(restDoc, true);
+        } else if (ANCHOR_SUPER_ADMINS.has(rawEmail)) {
+          matchedRole = "Super Admin";
+          matchedCanWrite = true;
         }
-      } catch (e) {
-        console.warn("[Vercel Admin Login] Firestore lookup fallback:", e?.message || e);
       }
     }
 
-    // 2. Fallback to master admin password ONLY for the sole Super Admin (olosundelouis@gmail.com)
-    if (!emailFoundInAdminDirectory && ANCHOR_SUPER_ADMINS.has(rawEmail)) {
-      emailFoundInAdminDirectory = true;
-      if (isMasterAdminPassword(rawPassword)) {
+    // 3. Fallback unauthenticated client SDK read if rules permit or local dev
+    if (!isSuspended && !matchedRole && !hasCustomPassword) {
+      const db = getServerFirestore();
+      if (db) {
+        try {
+          const snap = await getDoc(doc(db, "admins", rawEmail));
+          if (snap.exists()) {
+            evaluateDirectoryDoc(snap.data(), false);
+          }
+        } catch {}
+      }
+    }
+
+    // 4. Super Admin configured password / salted SHA-256 verification (when no custom override blocks it)
+    if (!isSuspended && !matchedRole && !hasCustomPassword && ANCHOR_SUPER_ADMINS.has(rawEmail)) {
+      if (verifyConfiguredAdminPassword(rawPassword) || verifyMasterAdminSha256(rawPassword)) {
         matchedRole = "Super Admin";
         matchedCanWrite = true;
       }
     }
 
-    if (!emailFoundInAdminDirectory) {
-      return res.status(403).json({
-        error: `Access Denied: The email "${rawEmail}" has not been created by the Super Admin. No unauthorized email is allowed to log in.`
-      });
-    }
-
-    if (!matchedRole) {
-      return res.status(401).json({
-        error: "Invalid administrative credentials. Please verify your email and password."
-      });
+    if (isSuspended || !matchedRole) {
+      return sendMaskedError(res, 401, GENERIC_AUTH_FAILURE);
     }
 
     const { token, expiresAt } = signAdminSessionToken(
@@ -226,6 +213,6 @@ export default async function handler(req, res) {
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: "Authentication service error." });
+    return sendMaskedError(res, 500, "Unable to complete sign-in right now. Please try again.", "AdminLogin", err);
   }
 }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
+import { getAdminAuthHeaders, getSafeErrorMessage } from "../lib/errorMask";
 import {
   Users,
   Plus,
@@ -520,7 +521,7 @@ export default function AdminVolunteers({
         }`
       );
     } catch (err: any) {
-      setFormError(err?.message || "Failed to save volunteer profile.");
+      setFormError(getSafeErrorMessage(err, "Failed to save volunteer profile."));
     } finally {
       setSaving(false);
     }
@@ -600,9 +601,9 @@ export default function AdminVolunteers({
       }
       await fetch("/api/volunteers", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
-          action: "configure_supabase",
+          action: "save_supabase_config",
           supabaseUrl: cleanUrl,
           supabaseAnonKey: cleanKey
         })

@@ -8,6 +8,7 @@ import {
 import SeminarsPage from "../SeminarsPage";
 import { saveRegistration } from "../../lib/db";
 import { PageContainer } from "../PageContainer";
+import { getSafeErrorMessage } from "../../lib/errorMask";
 
 const reinventionWeeks = [
   {
@@ -371,7 +372,7 @@ export default function ProgramViews({ subView, onNavigate, onOpenJoin }: Progra
       });
     } catch (err: any) {
       console.error("Reinvention page submit error:", err);
-      setSubmitError(err?.message || "There was a network or server communication error. Please try again.");
+      setSubmitError(getSafeErrorMessage(err, "There was a network or server communication error. Please try again."));
     } finally {
       setIsSubmitting(false);
     }

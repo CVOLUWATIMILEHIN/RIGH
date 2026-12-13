@@ -4,7 +4,15 @@
  */
 
 // Safe Google Sheets CSV export proxy for Admin G3 / Registration Roster imports.
-// Only permits official docs.google.com/spreadsheets URLs to prevent SSRF.
+// Only permits official docs.google.com/spreadsheets URLs to prevent SSRF and requires Admin auth.
+import {
+  applyApiSecurityHeaders,
+  requireAdminRequest,
+  safeJsonParseBody,
+  sendMaskedError
+} from "./_security.js";
+
+const FIREBASE_API_KEY = process.env.VITE_FIREBASE_API_KEY || "AIzaSyBpRxsFugEu8RwO1PV7AkOPq_xfz8qgc9U";
 
 function buildGoogleSheetCsvUrls(rawUrl) {
   let parsed;
@@ -22,7 +30,6 @@ function buildGoogleSheetCsvUrls(rawUrl) {
     throw new Error("That link does not appear to be a Google Sheets URL.");
   }
 
-  // Handle "Publish to web" links: /spreadsheets/d/e/2PACX-.../pubhtml or /pub?output=csv
   if (parsed.pathname.includes("/spreadsheets/d/e/")) {
     const pubUrl = new URL(parsed.toString());
     pubUrl.pathname = pubUrl.pathname.replace(/\/pubhtml\/?$/i, "/pub");
@@ -33,7 +40,6 @@ function buildGoogleSheetCsvUrls(rawUrl) {
     return [pubUrl.toString()];
   }
 
-  // Standard Google Sheet URL: /spreadsheets/d/<SHEET_ID>/edit#gid=<GID>
   const idMatch = parsed.pathname.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{10,})/);
   if (!idMatch || !idMatch[1]) {
     throw new Error("Could not find a Google Sheet ID in that URL.");
@@ -54,28 +60,40 @@ function buildGoogleSheetCsvUrls(rawUrl) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  applyApiSecurityHeaders(req, res, "POST, OPTIONS");
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed. Use POST." });
+    return sendMaskedError(res, 405, "Request method not allowed.");
   }
 
   try {
-    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
-    const sheetUrl = String(body.sheetUrl || "").trim();
-
-    if (!sheetUrl) {
-      return res.status(400).json({ error: "Missing sheetUrl in request body." });
+    const body = safeJsonParseBody(req.body);
+    if (!body) {
+      return sendMaskedError(res, 400, "Invalid request format.");
     }
 
-    const candidateUrls = buildGoogleSheetCsvUrls(sheetUrl);
-    let lastError = "Could not fetch CSV from Google Sheets.";
+    const admin = await requireAdminRequest(req, body, FIREBASE_API_KEY);
+    if (!admin.authorized) {
+      return sendMaskedError(res, 401, "Administrator sign-in is required.");
+    }
+
+    const sheetUrl = String(body.sheetUrl || "").trim();
+    if (!sheetUrl) {
+      return sendMaskedError(res, 400, "Please provide a Google Sheets URL.");
+    }
+
+    let candidateUrls;
+    try {
+      candidateUrls = buildGoogleSheetCsvUrls(sheetUrl);
+    } catch (valErr) {
+      return sendMaskedError(res, 400, valErr?.message || "Invalid Google Sheets link.");
+    }
+
+    let lastSafeError = "Could not fetch CSV from Google Sheets. Please verify the link is shared as 'Anyone with the link' or upload the CSV file directly.";
 
     for (const targetUrl of candidateUrls) {
       try {
@@ -99,27 +117,21 @@ export default async function handler(req, res) {
         if (response.ok && trimmed.length > 0 && !looksLikeHtmlLogin) {
           return res.status(200).json({
             ok: true,
-            csv: text,
-            sourceUrl: targetUrl
+            csv: text
           });
         }
 
         if (looksLikeHtmlLogin || response.status === 401 || response.status === 403) {
-          lastError =
-            "This Google Sheet is private. In Google Sheets, click Share → General access → 'Anyone with the link' (Viewer), OR go to File → Download → Comma Separated Values (.csv) and upload the file in the Upload CSV tab.";
-        } else {
-          lastError = `Google Sheets returned HTTP ${response.status}.`;
+          lastSafeError =
+            "This Google Sheet is private. In Google Sheets, click Share → General access → 'Anyone with the link' (Viewer), or download as CSV and upload it directly.";
         }
       } catch (fetchErr) {
-        lastError = fetchErr?.message || "Network error contacting Google Sheets.";
+        console.error("[GoogleSheetCsv] Fetch failure:", fetchErr?.message || fetchErr);
       }
     }
 
-    return res.status(400).json({ ok: false, error: lastError });
+    return sendMaskedError(res, 400, lastSafeError);
   } catch (err) {
-    return res.status(400).json({
-      ok: false,
-      error: err?.message || "Invalid Google Sheets link."
-    });
+    return sendMaskedError(res, 500, "Unable to import the Google Sheet right now.", "GoogleSheetCsv", err);
   }
 }

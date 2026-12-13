@@ -10,6 +10,7 @@ import {
   GraduationCap, Award, BookOpen, AlertCircle, Heart, Calendar 
 } from "lucide-react";
 import { saveRegistration, getFirestoreDb } from "../lib/db";
+import { getSafeErrorMessage } from "../lib/errorMask";
 
 interface JoinModalProps {
   isOpen: boolean;
@@ -192,7 +193,7 @@ export default function JoinModal({ isOpen, onClose, defaultProfile = "" }: Join
       setIsSubmitted(true);
     } catch (err: any) {
       console.error("[JOIN MODAL] Registration submit error:", err);
-      setError(err?.message || "Something went wrong saving your registration. Please try again.");
+      setError(getSafeErrorMessage(err, "Something went wrong saving your registration. Please try again."));
     } finally {
       console.log("[JOIN MODAL] Cleaning up submitting state...");
       setIsSubmitting(false);

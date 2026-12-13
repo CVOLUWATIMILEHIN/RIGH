@@ -13,6 +13,7 @@ import {
   Info
 } from "lucide-react";
 import { Registration, updateRegistration } from "../lib/db";
+import { getAdminAuthHeaders } from "../lib/errorMask";
 
 interface AdminPaymentsProps {
   registrations: Registration[];
@@ -69,7 +70,7 @@ export default function AdminPayments({ registrations, hasWriteAccess, onRefresh
       try {
         fetch("/api/email/trigger", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             event: stepStatus === "verified" ? "PAYMENT_APPROVED" : "PAYMENT_REJECTED",
             registrationId: activePayment.id,
@@ -78,7 +79,7 @@ export default function AdminPayments({ registrations, hasWriteAccess, onRefresh
               notes: adminRemarks
             }
           })
-        }).catch(err => console.error("Failed to send payment status notification:", err));
+        }).catch(() => null);
       } catch (err) {}
 
       onRefresh();
@@ -282,19 +283,38 @@ export default function AdminPayments({ registrations, hasWriteAccess, onRefresh
               {/* Right Column: Screenshot upload proof view */}
               <div className="space-y-3 flex flex-col justify-between">
                 <div>
-                  <span className="block text-[8px] uppercase tracking-wider font-mono font-black text-slate-404 mb-1">Uploaded Screenshot Ledger:</span>
+                  <span className="block text-[8px] uppercase tracking-wider font-mono font-black text-slate-404 mb-1">Uploaded Payment Evidence Ledger:</span>
                   
-                  <div className="aspect-[4/5] bg-slate-900 border-2 border-slate-200 rounded-2xl overflow-hidden relative flex items-center justify-center">
+                  <div className="aspect-[4/5] bg-slate-900 border-2 border-slate-200 rounded-2xl overflow-hidden relative flex flex-col items-center justify-center">
                     {activePayment.paymentReceipt ? (
-                      <img 
-                        src={activePayment.paymentReceipt} 
-                        alt="Proof of payment screenshot receipt uploaded by member"
-                        className="w-full h-full object-contain"
-                      />
+                      activePayment.paymentReceipt.toLowerCase().startsWith("data:application/pdf") || activePayment.paymentReceipt.toLowerCase().endsWith(".pdf") ? (
+                        <div className="w-full h-full flex flex-col bg-white">
+                          <iframe
+                            src={activePayment.paymentReceipt}
+                            title="Proof of payment PDF uploaded by member"
+                            className="w-full flex-1"
+                          />
+                          <a
+                            href={activePayment.paymentReceipt}
+                            download={`Receipt_${activePayment.referenceNumber || activePayment.id}.pdf`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="py-2 text-center bg-purple-50 text-[#701A75] text-xs font-bold border-t border-purple-200 hover:bg-purple-100"
+                          >
+                            Open / Download PDF Receipt
+                          </a>
+                        </div>
+                      ) : (
+                        <img 
+                          src={activePayment.paymentReceipt} 
+                          alt="Proof of payment screenshot receipt uploaded by member"
+                          className="w-full h-full object-contain"
+                        />
+                      )
                     ) : (
                       <div className="p-6 text-center text-slate-500 text-2xs space-y-2">
                         <span>📷</span>
-                        <p className="font-bold uppercase tracking-wider text-slate-400">No screenshot receipt uploaded</p>
+                        <p className="font-bold uppercase tracking-wider text-slate-400">No payment evidence uploaded</p>
                         <p className="font-normal text-slate-600 text-[10px]">Reference code verification is required solely.</p>
                       </div>
                     )}

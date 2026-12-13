@@ -1,6 +1,16 @@
-import crypto from "crypto";
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { initializeFirestore, doc, getDoc } from "firebase/firestore";
+import {
+  ANCHOR_SUPER_ADMINS,
+  applyApiSecurityHeaders,
+  extractBearerToken,
+  fetchFirestoreDocRest,
+  readLocalAdminOpsStore,
+  safeJsonParseBody,
+  sendMaskedError,
+  signAdminSessionToken,
+  verifyFirebaseIdToken
+} from "../_security.js";
 
 const FIREBASE_CONFIG = {
   projectId: "rightmind-african-hub",
@@ -28,44 +38,41 @@ function getServerFirestore() {
   }
 }
 
-const ANCHOR_SUPER_ADMINS = new Set([
-  "olosundelouis@gmail.com"
-]);
-
-const ADMIN_TOKEN_SECRET =
-  process.env.ADMIN_SESSION_SECRET ||
-  process.env.ADMIN_TOKEN_SECRET ||
-  crypto.createHash("sha256").update("rma-hub-sovereign-hmac-key-2026").digest("hex");
-
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-
-function signAdminSessionToken(email, role, allowedTabs, canWrite) {
-  const expiresAt = Date.now() + SESSION_TTL_MS;
-  const payload = Buffer.from(
-    JSON.stringify({ email, role, allowedTabs, canWrite, expiresAt })
-  ).toString("base64url");
-  const signature = crypto.createHmac("sha256", ADMIN_TOKEN_SECRET).update(payload).digest("base64url");
-  return { token: `${payload}.${signature}`, expiresAt };
-}
-
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  applyApiSecurityHeaders(req, res, "POST, OPTIONS");
 
   if (req.method === "OPTIONS") {
-    return res.status(200).end();
+    return res.status(204).end();
   }
 
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed." });
+    return sendMaskedError(res, 405, "Request method not allowed.");
   }
 
   try {
-    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
-    const rawEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    if (!rawEmail) {
-      return res.status(400).json({ error: "Missing administrator email." });
+    const body = safeJsonParseBody(req.body);
+    if (!body) {
+      return sendMaskedError(res, 400, "Invalid request format.");
+    }
+
+    const idToken =
+      (typeof body.idToken === "string" && body.idToken.trim()) ||
+      extractBearerToken(req, body);
+
+    if (!idToken) {
+      return sendMaskedError(res, 401, "Authentication required. Please sign in again.");
+    }
+
+    // Cryptographically verify the Firebase ID token directly with Google Identity Toolkit
+    const verified = await verifyFirebaseIdToken(idToken, FIREBASE_CONFIG.apiKey);
+    if (!verified.valid || !verified.email || !verified.emailVerified) {
+      return sendMaskedError(res, 401, "Authentication failed. Please sign in with a verified account.");
+    }
+
+    const rawEmail = verified.email;
+    const requestedEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (requestedEmail && requestedEmail !== rawEmail) {
+      return sendMaskedError(res, 401, "Authentication failed. Please sign in again.");
     }
 
     let resolvedRole = null;
@@ -76,31 +83,43 @@ export default async function handler(req, res) {
       resolvedRole = "Super Admin";
       canWrite = true;
     } else {
-      const db = getServerFirestore();
-      if (db) {
-        try {
-          const snap = await getDoc(doc(db, "admins", rawEmail));
-          if (snap.exists() && snap.data()?.role) {
-            const data = snap.data();
-            if (data.status === "Suspended") {
-              return res.status(403).json({
-                error: "Your administrator account has been suspended by the Super Admin."
-              });
-            }
-            if (data.passwordHash || data.passwordDigest) {
-              resolvedRole = data.role;
-              allowedTabs = Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined;
-              canWrite = typeof data.canWrite === "boolean" ? data.canWrite : true;
-            }
-          }
-        } catch {}
+      const localOps = readLocalAdminOpsStore();
+      let data = localOps[rawEmail] || null;
+
+      if (!data) {
+        data = await fetchFirestoreDocRest(
+          FIREBASE_CONFIG.projectId,
+          FIREBASE_CONFIG.firestoreDatabaseId,
+          "admins",
+          rawEmail,
+          idToken
+        );
+      }
+
+      if (!data) {
+        const db = getServerFirestore();
+        if (db) {
+          try {
+            const snap = await getDoc(doc(db, "admins", rawEmail));
+            if (snap.exists()) data = snap.data();
+          } catch {}
+        }
+      }
+
+      if (data && data.role) {
+        if (data.status === "Suspended") {
+          return sendMaskedError(res, 403, "Access denied.");
+        }
+        if (data.passwordHash || data.passwordDigest || data.role) {
+          resolvedRole = data.role === "Super Admin" ? "Admin" : data.role;
+          allowedTabs = Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined;
+          canWrite = typeof data.canWrite === "boolean" ? data.canWrite : true;
+        }
       }
     }
 
     if (!resolvedRole || resolvedRole === "Public User") {
-      return res.status(403).json({
-        error: `Access Denied: The email "${rawEmail}" has not been created by the Super Admin. No unauthorized email is allowed to log in.`
-      });
+      return sendMaskedError(res, 403, "Access denied.");
     }
 
     const { token, expiresAt } = signAdminSessionToken(rawEmail, resolvedRole, allowedTabs, canWrite);
@@ -121,7 +140,7 @@ export default async function handler(req, res) {
         expiresAt
       }
     });
-  } catch {
-    return res.status(500).json({ error: "Failed to exchange OAuth session." });
+  } catch (err) {
+    return sendMaskedError(res, 500, "Unable to complete sign-in right now.", "OAuthExchange", err);
   }
 }

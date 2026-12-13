@@ -25,6 +25,7 @@ import {
   Activity
 } from "lucide-react";
 import { getFirestoreDb } from "../lib/db";
+import { getSafeErrorMessage } from "../lib/errorMask";
 import { 
   doc, 
   getDoc, 
@@ -309,8 +310,8 @@ export default function AdminLiveChat({ hasWriteAccess, onLogAction }: AdminLive
       onLogAction(`Updated Customer Live Chat settings to ${settings.adminStatus}`);
       setTimeout(() => setSettingsSuccess(false), 3000);
     } catch (err: any) {
-      console.error("Failed saving chat settings:", err);
-      alert("Error saving settings: " + (err.message || "Permissions denied"));
+      const safeMsg = getSafeErrorMessage(err, "Unable to save live chat settings. Please try again.");
+      onLogAction(`Failed to update Customer Live Chat settings: ${safeMsg}`);
     } finally {
       setIsSavingSettings(false);
     }

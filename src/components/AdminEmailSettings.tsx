@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Mail, User, Save, AlertCircle, FileText, Send, CheckCircle2, KeyRound, Copy, Check, ExternalLink, Code2 } from "lucide-react";
 import { getEmailSettings, saveEmailSettings, EmailSettings } from "../lib/db";
+import { getAdminAuthHeaders, getSafeErrorMessage } from "../lib/errorMask";
 
 interface AdminEmailSettingsProps {
   hasWriteAccess: boolean;
@@ -35,7 +36,6 @@ export const AdminEmailSettings: React.FC<AdminEmailSettingsProps> = ({
     hasResendKey?: boolean;
     hasSmtp?: boolean;
     senderEmail?: string;
-    sandboxRedirectTo?: string | null;
     messageId?: string | null;
     error?: string | null;
   } | null>(null);
@@ -90,23 +90,30 @@ function onFormSubmit(e) {
       }
       const res = await fetch("/api/email/trigger", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           event: "TEST_EMAIL_DISPATCH",
           payload: { email: testEmailInput.trim() }
         })
       });
-      const data = await res.json();
-      setTestResult(data);
-      if (data.success) {
-        onLogAction(`✅ [EMAIL TEST] Diagnostic test email dispatched to ${testEmailInput.trim()} (Ref: ${data.messageId || "OK"})`);
+      const data = await res.json().catch(() => ({ success: false }));
+      const maskedResult = data.success
+        ? data
+        : {
+            ...data,
+            success: false,
+            error: getSafeErrorMessage(data?.error, "Unable to send test email right now.")
+          };
+      setTestResult(maskedResult);
+      if (maskedResult.success) {
+        onLogAction(`✅ [EMAIL TEST] Diagnostic test email dispatched to ${testEmailInput.trim()} (Ref: ${maskedResult.messageId || "OK"})`);
       } else {
-        onLogAction(`❌ [EMAIL TEST] Diagnostic test failed: ${data.error || "Unknown error"}`);
+        onLogAction(`❌ [EMAIL TEST] Diagnostic test failed: ${maskedResult.error}`);
       }
     } catch (err: any) {
       setTestResult({
         success: false,
-        error: err?.message || "Failed to connect to /api/email/trigger"
+        error: getSafeErrorMessage(err, "Unable to send test email right now. Please try again.")
       });
     } finally {
       setSendingTest(false);
@@ -295,10 +302,10 @@ function onFormSubmit(e) {
           <div>
             <h3 className="text-xs font-black uppercase text-slate-900 tracking-wider flex items-center gap-2">
               <KeyRound size={16} className="text-[#103D2E]" />
-              Direct Inbox Delivery Gateway (Send to ALL External Registrant Emails)
+              Direct Inbox Delivery Gateway (Send Directly to Every Member Email)
             </h3>
             <p className="text-2xs text-slate-600 font-medium mt-1 leading-relaxed">
-              <strong>Why an external registrant didn&apos;t receive a mail:</strong> Resend&apos;s default <code>onboarding@resend.dev</code> sandbox address blocks sending to external email addresses unless you either (Option A) enter a <strong>Gmail Address + 16-Character Gmail App Password</strong> below (works immediately for all <code>@gmail.com</code>, <code>@yahoo.com</code>, etc. registrants!), or (Option B) enter your verified domain sender address from Resend.
+              Every confirmation and broadcast goes directly to each participant&apos;s own inbox and is never redirected to the super admin email. Enter a <strong>Gmail Address + 16-Character Gmail App Password</strong> below (Option A — delivers immediately to any email), or configure a verified custom domain sender (Option B).
             </p>
           </div>
           <a
@@ -312,7 +319,7 @@ function onFormSubmit(e) {
           </a>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
           {/* Option A1: Gmail / SMTP User */}
           <div className="space-y-1.5">
             <label className="block text-2xs font-extrabold uppercase text-slate-700 tracking-wider">
@@ -343,10 +350,10 @@ function onFormSubmit(e) {
             />
           </div>
 
-          {/* Option B: Verified Resend Custom Domain Sender */}
+          {/* Option B1: Verified Resend Custom Domain Sender */}
           <div className="space-y-1.5">
             <label className="block text-2xs font-extrabold uppercase text-slate-700 tracking-wider">
-              Option B: Verified Domain Sender (Resend)
+              Option B: Verified Domain Sender Email
             </label>
             <input
               type="email"
@@ -357,11 +364,26 @@ function onFormSubmit(e) {
               placeholder="e.g. info@rightmindsafrica.org"
             />
           </div>
+
+          {/* Option B2: Custom Domain Mailer Key (Optional) */}
+          <div className="space-y-1.5">
+            <label className="block text-2xs font-extrabold uppercase text-slate-700 tracking-wider">
+              Custom Domain Provider Key (Optional)
+            </label>
+            <input
+              type="password"
+              disabled={!hasWriteAccess}
+              value={settings.resendApiKey || ""}
+              onChange={(e) => handleFieldChange("resendApiKey", e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-white border border-amber-300 focus:border-[#103D2E] rounded-xl text-xs font-mono transition-all"
+              placeholder="Leave blank if using Gmail App Password"
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <p className="text-[11px] text-slate-600">
-            Click <strong>Save Settings &amp; Templates</strong> after entering your Gmail App Password or Verified Domain Sender, then test with any external email below.
+            Click <strong>Save Gateway Settings Now</strong> after entering your Gmail App Password or Verified Domain Sender, then test with any external member email below.
           </p>
           <button
             type="button"
@@ -540,8 +562,8 @@ function onFormSubmit(e) {
                   <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
                   <span>
                     {testResult.simulated
-                      ? "API Reachable (Simulation Mode – RESEND_API_KEY not set in environment)"
-                      : "Live Resend Email Dispatched Successfully!"}
+                      ? "Preview Mode Only — Save a Gmail App Password or Verified Domain Sender above for live inbox delivery"
+                      : `Live Email Delivered Directly to ${testEmailInput.trim()}!`}
                   </span>
                 </>
               ) : (
@@ -554,12 +576,7 @@ function onFormSubmit(e) {
             {testResult.success && (
               <div className="text-[11px] font-mono space-y-0.5 text-slate-700 pt-1">
                 <div>• Message Reference ID: <strong>{testResult.messageId || "N/A"}</strong></div>
-                <div>• Active Sender Address: <strong>{testResult.senderEmail || "onboarding@resend.dev"}</strong></div>
-                {testResult.sandboxRedirectTo && (
-                  <div className="text-amber-800 font-sans pt-1">
-                    Note: Resend is using the sandbox sender (<code>onboarding@resend.dev</code>), so this email was delivered to your verified Resend owner inbox (<strong>{testResult.sandboxRedirectTo}</strong>). Once you verify your custom domain in Resend and set <code>SENDER_EMAIL</code> in Vercel Environment Variables, emails go directly to any external recipient.
-                  </div>
-                )}
+                <div>• Active Sender Address: <strong>{testResult.senderEmail || "Not configured"}</strong></div>
               </div>
             )}
           </div>

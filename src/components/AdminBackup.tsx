@@ -92,11 +92,15 @@ export default function AdminBackup({ isSuperAdmin, onLogAction }: AdminBackupPr
     }
   };
 
+  const [errorMsg, setErrorMsg] = useState("");
+
   const handleCreateBackup = () => {
     if (!isSuperAdmin) {
-      alert("Unauthorized Access: This recovery module is restricted to Super Administrators only.");
+      setErrorMsg("Unauthorized Access: This recovery module is restricted to Super Administrators only.");
+      setTimeout(() => setErrorMsg(""), 5000);
       return;
     }
+    setErrorMsg("");
     setIsProcessing(true);
     setTimeout(() => {
       // Gather item lengths
@@ -203,6 +207,13 @@ export default function AdminBackup({ isSuperAdmin, onLogAction }: AdminBackupPr
           {isProcessing ? "Processing..." : "Compile State Snapshot"}
         </button>
       </div>
+
+      {errorMsg && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 font-bold flex items-center gap-1.5 text-xs">
+          <ShieldAlert size={15} className="text-rose-600" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       {successMsg && (
         <div className="p-3 bg-emerald-50 border border-emerald-150 rounded-xl text-emerald-850 font-bold flex items-center gap-1.5 text-xs">

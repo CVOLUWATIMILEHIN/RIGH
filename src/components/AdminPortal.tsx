@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
   Users, 
@@ -35,7 +35,11 @@ import {
   AlertTriangle,
   FileSpreadsheet,
   Maximize2,
-  Minimize2
+  Minimize2,
+  Video,
+  Send,
+  ExternalLink,
+  Copy
 } from "lucide-react";
 
 import { 
@@ -54,14 +58,9 @@ import {
   getAuditLogs,
   clearAuditLogs,
   AuditLog,
-  authenticateFallbackAdmin,
-  registerFallbackAdmin,
   verifySaltedAdminDigest,
   createClientSignedSession,
   getFirebaseConfig,
-  getFirebaseConfigInfo,
-  runFirestoreConnectionDiagnostic,
-  FirestoreConnectionDiagnosticResult,
   getAdminOperators,
   saveAdminOperator,
   deleteAdminOperator,
@@ -70,10 +69,13 @@ import {
   ANCHOR_SUPER_ADMIN_EMAILS,
   getPortalApplications,
   getAdminWelcomeName,
-  isAuthorizedAdminEmail
+  G3MeetConfig,
+  DEFAULT_G3_MEET_CONFIG,
+  getG3MeetConfig,
+  saveG3MeetConfig,
+  normalizeGoogleMeetUrl
 } from "../lib/db";
 
-import AdminTerminal from "./AdminTerminal";
 import AdminAnalytics from "./AdminAnalytics";
 import AdminCandidateDrawer from "./AdminCandidateDrawer";
 import CheckInModal from "./CheckInModal";
@@ -91,6 +93,7 @@ import DatatableView from "./DatatableView";
 import QuickCreateModal from "./QuickCreateModal";
 import AdminVisitorMonitoring from "./AdminVisitorMonitoring";
 import AdminG3ImportModal from "./AdminG3ImportModal";
+import AdminG3BroadcastModal, { G3BroadcastTemplateId } from "./AdminG3BroadcastModal";
 import AdminUserManagement from "./AdminUserManagement";
 import AdminEvents from "./AdminEvents";
 import AdminResources from "./AdminResources";
@@ -119,41 +122,47 @@ import AdminTeenBootcamp from "./AdminTeenBootcamp";
 import AdminWebsitePopups from "./AdminWebsitePopups";
 import AdminBrandCloner from "./AdminBrandCloner";
 import AdminVolunteers from "./AdminVolunteers";
+import AdminSmdRegistrations from "./AdminSmdRegistrations";
 import brandLogo from "../assets/images/brand_logo_official_new_1780385523572.png";
 import { SYSTEM_PRD_DOCUMENT } from "../lib/prd";
 import { useBrandConfig } from "../lib/brandConfig";
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
+import { getSafeErrorMessage, getAdminAuthHeaders } from "../lib/errorMask";
 
 export function formatAuthError(err: any): string {
-  if (!err) return "Authentication attempt failed. Please check your credentials.";
+  if (!err) return "Invalid credentials. Please check your email and password.";
   const code = err.code || "";
-  const msg = err.message || "";
+  const msg = String(err.message || "");
 
   if (code === "auth/invalid-email" || msg.includes("invalid-email")) {
-    return "Invalid email address format. Please double check the email address.";
+    return "Invalid email address format. Please double-check the email address.";
   }
-  if (code === "auth/user-not-found" || msg.includes("user-not-found")) {
-    return "No administrator user account was found with this email address.";
-  }
-  if (code === "auth/wrong-password" || code === "auth/invalid-credential" || msg.includes("wrong-password") || msg.includes("invalid-credential")) {
-    return "Incorrect password or email. Please verify your credentials or select 'Forgot Password?'.";
+  if (
+    code === "auth/user-not-found" ||
+    code === "auth/wrong-password" ||
+    code === "auth/invalid-credential" ||
+    msg.includes("user-not-found") ||
+    msg.includes("wrong-password") ||
+    msg.includes("invalid-credential")
+  ) {
+    return "Invalid credentials. Please check your email and password.";
   }
   if (code === "auth/too-many-requests" || msg.includes("too-many-requests")) {
     return "Too many consecutive login attempts. Access temporarily locked for security. Please try again later.";
   }
   if (code === "auth/network-request-failed" || msg.includes("network-request-failed")) {
-    return "Network connection error. Please check your internet connection and try again.";
+    return "Unable to reach the authentication service. Please check your connection and try again.";
   }
   if (code === "auth/operation-not-allowed" || msg.includes("operation-not-allowed")) {
-    return "Firebase Email/Password provider is pending activation. Local admin credentials applied.";
+    return "This sign-in method is currently unavailable. Please contact the system administrator.";
   }
   if (code === "auth/weak-password" || msg.includes("weak-password")) {
     return "Password is too weak. Please use at least 8 characters, including letters, numbers, and special symbols.";
   }
   if (code === "auth/email-already-in-use" || msg.includes("email-already-in-use")) {
-    return "An administrator account with this email address already exists.";
+    return "Unable to complete registration with this email address.";
   }
-  return msg || "Authentication attempt rejected. Please check your login credentials.";
+  return getSafeErrorMessage(err, "Invalid credentials. Please check your email and password.");
 }
 
 export function validateStrongPassword(password: string): { isValid: boolean; error?: string } {
@@ -198,16 +207,9 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
   // feedback messaging state
   const [feedbackMessage, setFeedbackMessage] = useState({ text: "", type: "success" });
 
-  // Diagnostics panel states
-  const [projectId, setProjectId] = useState<string>("Loading...");
-  const [databaseId, setDatabaseId] = useState<string>("Loading...");
-  const [lastSyncTime, setLastSyncTime] = useState<string>("N/A");
-  const [cacheStatus, setCacheStatus] = useState<string>("Streaming (Direct Bypass Enabled)");
-  const [dbStatus, setDbStatus] = useState<string>("Connecting...");
+  // Cloud sync state
   const [isRefreshingCloud, setIsRefreshingCloud] = useState(false);
   const [listenerTriggerCount, setListenerTriggerCount] = useState<number>(0);
-  const [dbDiagResult, setDbDiagResult] = useState<FirestoreConnectionDiagnosticResult | null>(null);
-  const [isRunningDbDiag, setIsRunningDbDiag] = useState(false);
 
   // Marquee settings state
   const [marqueeEnabled, setMarqueeEnabled] = useState(true);
@@ -221,12 +223,16 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
   const [terminalLogs, setTerminalLogs] = useState<string[]>([]);
   const [isLocalCheckInOpen, setIsLocalCheckInOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-  const [showTerminalConsole, setShowTerminalConsole] = useState(false);
 
   // Quick Create Modal controller state
   const [isQuickCreateModalOpen, setIsQuickCreateModalOpen] = useState(false);
   const [quickCreateModalTab, setQuickCreateModalTab] = useState<"member" | "checkin" | "announcement">("member");
   const [isG3ImportModalOpen, setIsG3ImportModalOpen] = useState(false);
+  const [isG3BroadcastModalOpen, setIsG3BroadcastModalOpen] = useState(false);
+  const [g3BroadcastTemplate, setG3BroadcastTemplate] = useState<G3BroadcastTemplateId>("meet-reminder");
+  const [g3MeetConfig, setG3MeetConfig] = useState<G3MeetConfig>(DEFAULT_G3_MEET_CONFIG);
+  const [isSavingG3Meet, setIsSavingG3Meet] = useState(false);
+  const [copiedG3MeetUrl, setCopiedG3MeetUrl] = useState(false);
 
   // Volunteer Intake Form Backend Toolbar State
   const [volunteerFormMode, setVolunteerFormMode] = useState<"google_form" | "interactive">(() => {
@@ -315,6 +321,14 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     expiresAt?: number;
   }
 
+  const ADMIN_IDLE_LOCK_MS = 2 * 60 * 1000; // 2 minutes inactivity auto-lock
+  const ADMIN_IDLE_WARNING_MS = 15 * 1000; // Show warning in final 15 seconds
+  const ADMIN_LAST_ACTIVITY_KEY = "rma_admin_last_activity_at";
+
+  const [wasAutoLockedByIdle, setWasAutoLockedByIdle] = useState(false);
+  const [idleWarningSeconds, setIdleWarningSeconds] = useState<number | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+
   const [currentAdminUser, setCurrentAdminUser] = useState<AdminUser | null>(() => {
     if (typeof window !== "undefined") {
       try {
@@ -322,10 +336,14 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
         const saved = localStorage.getItem("rma_current_logged_in_user");
         if (saved) {
           const parsed = JSON.parse(saved);
-          if (parsed?.token && parsed?.expiresAt && parsed.expiresAt > Date.now()) {
+          const lastActiveRaw = localStorage.getItem(ADMIN_LAST_ACTIVITY_KEY);
+          const lastActive = lastActiveRaw ? Number(lastActiveRaw) : 0;
+          const isIdleExpired = lastActive > 0 && Date.now() - lastActive >= ADMIN_IDLE_LOCK_MS;
+          if (!isIdleExpired && parsed?.token && parsed?.expiresAt && parsed.expiresAt > Date.now()) {
             return parsed;
           }
           localStorage.removeItem("rma_current_logged_in_user");
+          localStorage.removeItem(ADMIN_LAST_ACTIVITY_KEY);
         }
       } catch (e) {
         return null;
@@ -346,40 +364,26 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       return;
     }
 
-    // Verify that the stored session email is an authorized Admin created by Super Admin
-    isAuthorizedAdminEmail(currentAdminUser.username)
-      .then((check) => {
-        if (cancelled) return;
-        if (!check.authorized) {
-          setCurrentAdminUser(null);
-          localStorage.removeItem("rma_current_logged_in_user");
-          window.dispatchEvent(new Event("rma_admin_session_changed"));
-          setLoginError(
-            check.reason ||
-              "Access Denied: Your email is not registered as an Administrator."
-          );
-        }
-      })
-      .catch(() => null);
-
     fetch("/api/admin/verify", {
       method: "POST",
-      headers: {
+      headers: getAdminAuthHeaders({
         "Content-Type": "application/json",
         "Authorization": `Bearer ${currentAdminUser.token}`
-      },
+      }),
       body: JSON.stringify({ token: currentAdminUser.token })
     })
       .then(async (res) => {
         if (cancelled) return;
-        if (res.status === 401) {
+        if (res.status === 401 || res.status === 403) {
           const data = await res.json().catch(() => ({}));
-          if (data?.suspended === true) {
-            setCurrentAdminUser(null);
-            localStorage.removeItem("rma_current_logged_in_user");
-            window.dispatchEvent(new Event("rma_admin_session_changed"));
-            setLoginError(data?.error || "Your administrator account has been suspended by the Super Admin.");
-          }
+          setCurrentAdminUser(null);
+          localStorage.removeItem("rma_current_logged_in_user");
+          window.dispatchEvent(new Event("rma_admin_session_changed"));
+          setLoginError(
+            data?.suspended === true
+              ? "Your administrator account has been suspended by the Super Admin."
+              : getSafeErrorMessage(data?.error, "Your admin session has expired. Please sign in again.")
+          );
         } else if (res.ok) {
           const data = await res.json().catch(() => ({}));
           if (data?.valid && data?.user) {
@@ -471,8 +475,10 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     return () => clearInterval(interval);
   }, [lockoutUntil]);
 
-  // Register New Admin & Access Control State (Super Admin Only)
+  // Register New Admin & Core Team Role Assignment State (Super Admin Only)
   const [newAdminName, setNewAdminName] = useState("");
+  const [newAdminTeamRole, setNewAdminTeamRole] = useState("");
+  const [newAdminAccessRole, setNewAdminAccessRole] = useState<"Admin" | "Editor" | "Viewer (Read Only)">("Admin");
   const [newAdminEmail, setNewAdminEmail] = useState("");
   const [newAdminPassword, setNewAdminPassword] = useState("");
   const [newAdminCanWrite, setNewAdminCanWrite] = useState(true);
@@ -482,6 +488,15 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
   const [isRegisteringAdmin, setIsRegisteringAdmin] = useState(false);
   const [adminRegisterError, setAdminRegisterError] = useState("");
   const [showNewAdminPassword, setShowNewAdminPassword] = useState(false);
+  const [lastProvisionedAccount, setLastProvisionedAccount] = useState<{
+    fullName: string;
+    teamRole: string;
+    email: string;
+    password: string;
+    role: string;
+    moduleCount: number;
+  } | null>(null);
+  const [copiedProvisionCreds, setCopiedProvisionCreds] = useState(false);
 
   // System access security audits trails cache
   const [accessLogs, setAccessLogs] = useState<any[]>(() => {
@@ -494,33 +509,16 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
 
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
-  const [pendingSyncCount, setPendingSyncCount] = useState(0);
-  const [failedSubmissionsCount, setFailedSubmissionsCount] = useState(0);
 
   useEffect(() => {
     const updateStats = () => {
-      if (typeof window !== "undefined") {
-        try {
-          const rawQueue = localStorage.getItem("rma_offline_sync_queue");
-          const queue = rawQueue ? JSON.parse(rawQueue) : [];
-          setPendingSyncCount(queue.length);
-
-          const rawFailed = localStorage.getItem("rma_failed_submissions");
-          const count = rawFailed ? parseInt(rawFailed, 10) : 0;
-          setFailedSubmissionsCount(count);
-        } catch (e) {
-          console.warn("Failed to load local operation statistics:", e);
-        }
-      }
+      // Reserved for live stat refresh hooks
     };
-    updateStats();
     window.addEventListener("rma_registration_submitted", updateStats);
     window.addEventListener("rma_checkin_updated", updateStats);
-    window.addEventListener("rma_failed_submissions_updated", updateStats);
     return () => {
       window.removeEventListener("rma_registration_submitted", updateStats);
       window.removeEventListener("rma_checkin_updated", updateStats);
-      window.removeEventListener("rma_failed_submissions_updated", updateStats);
     };
   }, []);
 
@@ -645,23 +643,6 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     }, 8000);
 
     try {
-      // 0. STRICT ADMIN DIRECTORY GATE: Only Super Admin (olosundelouis@gmail.com) or authorized Admins can log in
-      const authCheck = await isAuthorizedAdminEmail(cleanEmail);
-      if (!authCheck.authorized) {
-        throw new Error(
-          authCheck.reason ||
-            `Access Denied: The email "${cleanEmail}" has not been registered as an administrator. Only authorized admin accounts can log in.`
-        );
-      }
-
-      // Non-Super-Admin accounts authenticate with the password set for them or master credentials
-      if (!isSuperAdminEmail && authCheck.operator?.passwordDigest && authCheck.operator.passwordDigest !== "server-scrypt") {
-        const opMatch = await authenticateOperatorAccount(cleanEmail, cleanPass);
-        if (!opMatch) {
-          throw new Error("Invalid administrative credentials. Please enter the password assigned to your administrator account.");
-        }
-      }
-
       // 1. PRIMARY SERVER-SIDE CRYPTOGRAPHIC AUTHENTICATION (scrypt + HMAC-SHA256 token)
       let serverSession: {
         email: string;
@@ -674,112 +655,59 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       } | null = null;
       let serverLockoutSeconds = 0;
       let serverErrorMsg = "";
+      let serverAuthRejected = false;
+      let serverUnreachable = false;
 
-      // Check Firestore/local operator directory first for non-Super-Admin accounts so edits/suspensions take precedence
-      if (!isSuperAdminEmail) {
-        try {
-          const operatorAuth = await authenticateOperatorAccount(cleanEmail, cleanPass);
-          if (operatorAuth && operatorAuth.email) {
-            const clientSigned = await createClientSignedSession(
-              operatorAuth.email,
-              operatorAuth.role,
-              operatorAuth.allowedTabs,
-              operatorAuth.canWrite
-            );
-            serverSession = {
-              email: operatorAuth.email,
-              fullName: operatorAuth.fullName,
-              role: operatorAuth.role,
-              allowedTabs: (operatorAuth.allowedTabs as AdminTabType[]) || undefined,
-              canWrite: operatorAuth.canWrite !== false,
-              token: clientSigned.token,
-              expiresAt: clientSigned.expiresAt
-            };
-          }
-        } catch (opErr: any) {
-          if (opErr?.message && opErr.message.toLowerCase().includes("suspended")) {
-            throw opErr;
-          }
+      try {
+        const serverRes = await fetch("/api/admin/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest"
+          },
+          body: JSON.stringify({ email: cleanEmail, password: cleanPass })
+        });
+        const serverData = await serverRes.json().catch(() => ({}));
+        const resolvedToken = serverData?.token || serverData?.user?.token;
+        const resolvedEmail = serverData?.email || serverData?.user?.username || cleanEmail;
+        const resolvedRoleFromServer = isSuperAdminEmail
+          ? "Super Admin"
+          : (serverData?.role === "Super Admin" ? "Admin" : (serverData?.role || serverData?.user?.role || "Admin"));
+        const resolvedExpires = serverData?.expiresAt || serverData?.user?.expiresAt || (Date.now() + 12 * 60 * 60 * 1000);
+        const resolvedTabs = serverData?.allowedTabs || serverData?.user?.allowedTabs;
+        const resolvedWrite = typeof serverData?.canWrite === "boolean"
+          ? serverData.canWrite
+          : typeof serverData?.user?.canWrite === "boolean"
+          ? serverData.user.canWrite
+          : true;
+
+        if (serverRes.ok && serverData?.success && resolvedToken) {
+          serverSession = {
+            email: resolvedEmail,
+            fullName: serverData?.fullName || serverData?.user?.fullName,
+            role: resolvedRoleFromServer,
+            allowedTabs: Array.isArray(resolvedTabs) ? resolvedTabs : undefined,
+            canWrite: resolvedWrite,
+            token: resolvedToken,
+            expiresAt: resolvedExpires
+          };
+        } else if (serverRes.status === 429 && serverData?.lockoutSeconds) {
+          serverAuthRejected = true;
+          serverLockoutSeconds = Number(serverData.lockoutSeconds);
+          serverErrorMsg = getSafeErrorMessage(serverData.error, "Too many failed login attempts.");
+        } else if (serverRes.status >= 400 && serverRes.status < 500) {
+          serverAuthRejected = true;
+          serverErrorMsg = getSafeErrorMessage(
+            serverData?.error,
+            "Invalid administrative email or password."
+          );
+        } else {
+          serverUnreachable = true;
+          serverErrorMsg = getSafeErrorMessage(serverData?.error, "Authentication service unavailable.");
         }
-      }
-
-      if (!serverSession) {
-        try {
-          const serverRes = await fetch("/api/admin/login", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: cleanEmail, password: cleanPass })
-          });
-          const serverData = await serverRes.json().catch(() => ({}));
-          const resolvedToken = serverData?.token || serverData?.user?.token;
-          const resolvedEmail = serverData?.email || serverData?.user?.username || cleanEmail;
-          const resolvedRoleFromServer = isSuperAdminEmail
-            ? "Super Admin"
-            : (serverData?.role === "Super Admin" ? "Admin" : (serverData?.role || serverData?.user?.role || "Admin"));
-          const resolvedExpires = serverData?.expiresAt || serverData?.user?.expiresAt || (Date.now() + 12 * 60 * 60 * 1000);
-          const resolvedTabs = serverData?.allowedTabs || serverData?.user?.allowedTabs;
-          const resolvedWrite = typeof serverData?.canWrite === "boolean"
-            ? serverData.canWrite
-            : typeof serverData?.user?.canWrite === "boolean"
-            ? serverData.user.canWrite
-            : true;
-
-          if (serverRes.ok && serverData?.success && resolvedToken) {
-            let finalTabs = Array.isArray(resolvedTabs) ? resolvedTabs : undefined;
-            let finalWrite = resolvedWrite;
-            let finalFullName = serverData?.fullName || serverData?.user?.fullName;
-            if (!isSuperAdminEmail) {
-              const matchedOp = authCheck.operator;
-              if (matchedOp) {
-                if (matchedOp.status === "Suspended") {
-                  throw new Error("Access Revoked: Your administrator account has been suspended by the System Owner (Super Admin).");
-                }
-                finalTabs = (matchedOp.allowedTabs as AdminTabType[]) || finalTabs;
-                finalWrite = matchedOp.canWrite !== false;
-                finalFullName = matchedOp.fullName || finalFullName;
-              }
-            }
-
-            serverSession = {
-              email: resolvedEmail,
-              fullName: finalFullName,
-              role: resolvedRoleFromServer,
-              allowedTabs: finalTabs,
-              canWrite: finalWrite,
-              token: resolvedToken,
-              expiresAt: resolvedExpires
-            };
-          } else if (serverRes.status === 429 && serverData?.lockoutSeconds) {
-            serverLockoutSeconds = Number(serverData.lockoutSeconds);
-            serverErrorMsg = serverData.error || "Too many failed login attempts.";
-          } else if (serverData?.error) {
-            serverErrorMsg = serverData.error;
-          }
-        } catch (srvErr: any) {
-          if (srvErr?.message && (srvErr.message.includes("Suspended") || srvErr.message.includes("suspended") || srvErr.message.includes("assigned administrator password"))) {
-            throw srvErr;
-          }
-          console.warn("Server authentication request error:", srvErr);
-        }
-      }
-
-      // Master password fallback is ONLY allowed for the sole Super Admin (olosundelouis@gmail.com)
-      if (!serverSession && isSuperAdminEmail && (await verifySaltedAdminDigest(cleanPass))) {
-        const clientSigned = await createClientSignedSession(
-          cleanEmail,
-          "Super Admin",
-          undefined,
-          true
-        );
-        serverSession = {
-          email: cleanEmail,
-          role: "Super Admin",
-          canWrite: true,
-          token: clientSigned.token,
-          expiresAt: clientSigned.expiresAt
-        };
-        serverLockoutSeconds = 0;
-        serverErrorMsg = "";
+      } catch (srvErr: any) {
+        serverUnreachable = true;
+        console.warn("Server authentication request unavailable:", getSafeErrorMessage(srvErr, "Network error"));
       }
 
       if (serverLockoutSeconds > 0) {
@@ -791,36 +719,20 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
         throw new Error(serverErrorMsg || "Authentication failed too many times. Access temporarily locked for security.");
       }
 
-      // 2. ATTEMPT SUPABASE AUTH (Non-blocking background session when serverSession succeeded, or direct check for Super Admin)
+      if (serverAuthRejected) {
+        throw new Error(serverErrorMsg || "Invalid administrative email or password.");
+      }
+
+      // 2. FIREBASE / SUPABASE SYNC OR FALLBACK ONLY IF SERVER WAS UNREACHABLE (e.g. static build / 5xx)
       let supabaseUser: any = null;
-      if (supabase && isSupabaseConfigured) {
-        if (serverSession) {
+      let userCredential: any = null;
+
+      if (serverSession) {
+        if (supabase && isSupabaseConfigured) {
           supabase.auth
             .signInWithPassword({ email: cleanEmail, password: cleanPass })
             .catch(() => null);
-        } else if (isSuperAdminEmail) {
-          addTerminalLog(`🔐 [SUPABASE AUTH] Authenticating ${cleanEmail} against Supabase GoTrue...`);
-          try {
-            const { data: supaAuthData, error: supaAuthError } = await supabase.auth.signInWithPassword({
-              email: cleanEmail,
-              password: cleanPass
-            });
-
-            if (supaAuthError) {
-              console.warn("Supabase auth check:", supaAuthError.message);
-            } else if (supaAuthData && supaAuthData.user) {
-              supabaseUser = supaAuthData.user;
-              addTerminalLog(`✅ [SUPABASE AUTH] Verified admin session for ${cleanEmail}!`);
-            }
-          } catch (supaErr: any) {
-            console.warn("Supabase auth exception:", supaErr);
-          }
         }
-      }
-
-      // 3. ATTEMPT FIREBASE AUTH (Non-blocking background sync if serverSession already succeeded, or Super Admin fallback)
-      let userCredential: any = null;
-      if (serverSession) {
         (async () => {
           try {
             const getAuthPromise = getFirebaseAuth();
@@ -828,96 +740,117 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
             const auth: any = await Promise.race([getAuthPromise, timeoutPromise]);
             if (auth) {
               const { signInWithEmailAndPassword } = await import("firebase/auth");
-              await signInWithEmailAndPassword(auth, cleanEmail, cleanPass).catch(() => null);
+              const fbCred = await signInWithEmailAndPassword(auth, cleanEmail, cleanPass).catch(() => null);
+              if (fbCred?.user && typeof window !== "undefined") {
+                (window as any).__rma_fb_id_token = await fbCred.user.getIdToken().catch(() => "");
+              }
             }
           } catch {}
         })();
-      } else if (isSuperAdminEmail) {
-        let auth: any = null;
-        try {
-          const getAuthPromise = getFirebaseAuth();
-          const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000));
-          auth = await Promise.race([getAuthPromise, timeoutPromise]);
-        } catch (authErr) {
-          console.warn("Firebase Auth not initialized:", authErr);
-        }
-
-        if (auth) {
-          const { signInWithEmailAndPassword } = await import("firebase/auth");
+      } else if (serverUnreachable) {
+        if (supabase && isSupabaseConfigured) {
           try {
-            const signInPromise = signInWithEmailAndPassword(auth, cleanEmail, cleanPass);
-            const signInTimeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Auth sign-in request timed out (4s)")), 4000));
-            userCredential = await Promise.race([signInPromise, signInTimeout]);
-          } catch (err: any) {
-            if (!supabaseUser) {
-              throw new Error(serverErrorMsg || "Invalid administrative email or password.");
+            const { data: supaAuthData } = await supabase.auth.signInWithPassword({
+              email: cleanEmail,
+              password: cleanPass
+            });
+            if (supaAuthData && supaAuthData.user) {
+              supabaseUser = supaAuthData.user;
             }
-          }
-        } else if (!supabaseUser) {
-          throw new Error(serverErrorMsg || "Invalid administrative email or password.");
+          } catch {}
         }
-      } else {
-        throw new Error(serverErrorMsg || "Invalid administrative credentials. Please verify your email and password.");
-      }
 
-      // Determine final active user role & scoped permissions
-      let resolvedRole: "Super Admin" | "Admin" | "Viewer (Read Only)" | "Public User" | "Editor" | "Viewer" =
-        isSuperAdminEmail ? "Super Admin" : (authCheck.operator?.role || "Public User");
-      let resolvedAllowedTabs: AdminTabType[] | undefined =
-        serverSession?.allowedTabs || (authCheck.operator?.allowedTabs as AdminTabType[]);
-      let resolvedCanWrite: boolean =
-        serverSession?.canWrite ?? (authCheck.operator?.canWrite !== false);
-      let resolvedFullName: string | undefined =
-        serverSession?.fullName || authCheck.operator?.fullName;
-
-      if (serverSession) {
-        resolvedRole = serverSession.role;
-      }
-
-      if (resolvedRole === "Public User") {
-        throw new Error("Access Denied: Your account is designated under the 'Public User' authorization profile. Security clearance is required to unlock this operator's console.");
-      }
-
-      // Ensure we have a signed session token even if authenticated via Firebase/Supabase on static hosting
-      if (!serverSession) {
         try {
-          const exchangeRes = await fetch("/api/admin/exchange-oauth-session", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              email: cleanEmail,
-              uid: userCredential?.user?.uid || supabaseUser?.id || "verified-auth",
-              role: resolvedRole,
-              allowedTabs: resolvedAllowedTabs,
-              canWrite: resolvedCanWrite
-            })
-          });
-          const exchangeData = await exchangeRes.json().catch(() => ({}));
-          const exToken = exchangeData?.token || exchangeData?.user?.token;
-          const exRole = exchangeData?.role || exchangeData?.user?.role || resolvedRole;
-          const exExpires = exchangeData?.expiresAt || exchangeData?.user?.expiresAt;
-          if (exchangeRes.ok && exToken) {
-            serverSession = {
-              email: cleanEmail,
-              fullName: resolvedFullName,
-              role: exRole,
-              allowedTabs: exchangeData?.allowedTabs || resolvedAllowedTabs,
-              canWrite: typeof exchangeData?.canWrite === "boolean" ? exchangeData.canWrite : resolvedCanWrite,
-              token: exToken,
-              expiresAt: exExpires
-            };
+          const auth: any = await Promise.race([
+            getFirebaseAuth(),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000))
+          ]);
+          if (auth) {
+            const { signInWithEmailAndPassword } = await import("firebase/auth");
+            userCredential = await Promise.race([
+              signInWithEmailAndPassword(auth, cleanEmail, cleanPass),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000))
+            ]).catch(() => null);
+            if (userCredential?.user && typeof window !== "undefined") {
+              (window as any).__rma_fb_id_token = await userCredential.user.getIdToken().catch(() => "");
+            }
           }
         } catch {}
 
+        const localOpMatch = await authenticateOperatorAccount(cleanEmail, cleanPass).catch((opErr: any) => {
+          if (opErr?.message && opErr.message.toLowerCase().includes("suspended")) {
+            throw opErr;
+          }
+          return null;
+        });
+
+        const superFallbackValid = isSuperAdminEmail && (await verifySaltedAdminDigest(cleanPass));
+
+        if (!userCredential?.user && !supabaseUser && !localOpMatch && !superFallbackValid) {
+          throw new Error(serverErrorMsg || "Invalid administrative email or password.");
+        }
+
+        // Try exchanging Firebase/Supabase session for an official HMAC server token first
+        const firebaseIdToken = userCredential?.user
+          ? await userCredential.user.getIdToken().catch(() => "")
+          : "";
+        if (firebaseIdToken) {
+          try {
+            const exchangeRes = await fetch("/api/admin/exchange-oauth-session", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Requested-With": "XMLHttpRequest",
+                "Authorization": `Bearer ${firebaseIdToken}`,
+                "X-Firebase-Id-Token": firebaseIdToken
+              },
+              body: JSON.stringify({
+                email: cleanEmail,
+                idToken: firebaseIdToken,
+                uid: userCredential?.user?.uid || "verified-auth"
+              })
+            });
+            const exchangeData = await exchangeRes.json().catch(() => ({}));
+            const exToken = exchangeData?.token || exchangeData?.user?.token;
+            if (exchangeRes.ok && exToken) {
+              serverSession = {
+                email: cleanEmail,
+                fullName: exchangeData?.fullName || localOpMatch?.fullName,
+                role: exchangeData?.role || exchangeData?.user?.role || (isSuperAdminEmail ? "Super Admin" : localOpMatch?.role || "Admin"),
+                allowedTabs: exchangeData?.allowedTabs || localOpMatch?.allowedTabs,
+                canWrite: typeof exchangeData?.canWrite === "boolean" ? exchangeData.canWrite : (localOpMatch?.canWrite ?? true),
+                token: exToken,
+                expiresAt: exchangeData?.expiresAt || exchangeData?.user?.expiresAt
+              };
+            }
+          } catch {}
+        }
+
         if (!serverSession) {
+          const fallbackRole = isSuperAdminEmail ? "Super Admin" : (localOpMatch?.role || "Admin");
           serverSession = (await createClientSignedSession(
             cleanEmail,
-            resolvedRole as any,
-            resolvedAllowedTabs,
-            resolvedCanWrite,
-            resolvedFullName
+            fallbackRole as any,
+            localOpMatch?.allowedTabs,
+            localOpMatch?.canWrite ?? true,
+            localOpMatch?.fullName
           )) as any;
         }
+      }
+
+      if (!serverSession || !serverSession.token) {
+        throw new Error(serverErrorMsg || "Invalid administrative email or password.");
+      }
+
+      // Determine final active user role & scoped permissions
+      const resolvedRole: "Super Admin" | "Admin" | "Viewer (Read Only)" | "Public User" | "Editor" | "Viewer" =
+        isSuperAdminEmail ? "Super Admin" : (serverSession.role || "Public User");
+      const resolvedAllowedTabs: AdminTabType[] | undefined = serverSession.allowedTabs;
+      const resolvedCanWrite: boolean = serverSession.canWrite !== false;
+      const resolvedFullName: string | undefined = serverSession.fullName;
+
+      if (resolvedRole === "Public User") {
+        throw new Error("Access Denied: Your account does not have administrator clearance.");
       }
 
       // Clear failed attempts
@@ -993,7 +926,7 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       }
 
       setLoginError(errMsg);
-      addTerminalLog(`⚠️ [SECURITY] Auth failure for email "${cleanEmail}": ${err.code || err.message}`);
+      addTerminalLog(`⚠️ [SECURITY] Authentication attempt failed.`);
     } finally {
       clearTimeout(safetyTimer);
       setIsAuthLoading(false);
@@ -1063,64 +996,112 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
 
       const isSuperAdminEmail = ANCHOR_SUPER_ADMIN_EMAILS.includes(cleanEmail);
 
-      let resolvedRole: "Super Admin" | "Admin" | "Viewer (Read Only)" | "Editor" | "Viewer" | "Public User" = "Public User";
+      const googleIdToken = await user.getIdToken().catch(() => "");
+      if (googleIdToken && typeof window !== "undefined") {
+        (window as any).__rma_fb_id_token = googleIdToken;
+      }
+
+      let resolvedRole: "Super Admin" | "Admin" | "Viewer (Read Only)" | "Editor" | "Viewer" | "Public User" =
+        isSuperAdminEmail ? "Super Admin" : "Public User";
       let resolvedAllowedTabs: AdminTabType[] | undefined = undefined;
       let resolvedCanWrite: boolean = true;
 
-      if (isSuperAdminEmail) {
-        resolvedRole = "Super Admin";
-      } else {
-        try {
-          const ops = await getAdminOperators();
-          const localOp = ops.find((o) => o.email.toLowerCase() === cleanEmail);
-          if (localOp) {
-            if (localOp.status === "Suspended") {
-              throw new Error("This administrator account has been suspended by the Super Admin.");
-            }
-            resolvedRole = localOp.role === "Super Admin" ? "Super Admin" : "Admin";
-            resolvedAllowedTabs = (localOp.allowedTabs as AdminTabType[]) || DEFAULT_LIMITED_ADMIN_TABS;
-            resolvedCanWrite = localOp.canWrite !== false;
-          } else {
-            const fetchRole = async () => {
-              const { doc, getDoc } = await import("firebase/firestore");
-              const db = await getFirestoreDb();
-              const adminDocRef = doc(db, "admins", cleanEmail);
-              const adminSnap = await getDoc(adminDocRef);
-              if (adminSnap.exists()) {
-                const data = adminSnap.data();
-                const adminRole = data.role;
-                return {
-                  role:
-                    adminRole === "Super Admin"
-                      ? "Super Admin"
-                      : adminRole === "Admin"
-                      ? "Admin"
-                      : adminRole === "Editor"
-                      ? "Editor"
-                      : adminRole === "Viewer" || adminRole === "Viewer (Read Only)"
-                      ? "Viewer (Read Only)"
-                      : "Public User",
-                  allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
-                  canWrite: typeof data.canWrite === "boolean" ? data.canWrite : true,
-                  status: data.status
-                };
-              }
-              return { role: "Public User" };
-            };
-            const timeoutRole = new Promise<any>((resolve) => setTimeout(() => resolve({ role: "Public User" }), 3000));
-            const roleInfo = await Promise.race([fetchRole(), timeoutRole]);
-            if (roleInfo?.status === "Suspended") {
-              throw new Error("This administrator account has been suspended by the Super Admin.");
-            }
-            resolvedRole = roleInfo?.role || "Public User";
-            resolvedAllowedTabs = roleInfo?.allowedTabs;
-            resolvedCanWrite = typeof roleInfo?.canWrite === "boolean" ? roleInfo.canWrite : true;
-          }
-        } catch (dbErr: any) {
-          if (dbErr?.message?.includes("suspended")) throw dbErr;
-          console.warn("Failed checking admin existence in db:", dbErr);
-          resolvedRole = "Public User";
+      let googleSession: {
+        email: string;
+        role: any;
+        allowedTabs?: AdminTabType[];
+        canWrite?: boolean;
+        token: string;
+        expiresAt: number;
+      } | null = null;
+      let exchangeDeniedMsg = "";
+
+      try {
+        const exchangeHeaders: Record<string, string> = {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest"
+        };
+        if (googleIdToken) {
+          exchangeHeaders["Authorization"] = `Bearer ${googleIdToken}`;
+          exchangeHeaders["X-Firebase-Id-Token"] = googleIdToken;
         }
+        const exchangeRes = await fetch("/api/admin/exchange-oauth-session", {
+          method: "POST",
+          headers: exchangeHeaders,
+          body: JSON.stringify({
+            email: cleanEmail,
+            idToken: googleIdToken || undefined,
+            uid: user.uid
+          })
+        });
+        const exchangeData = await exchangeRes.json().catch(() => ({}));
+        const googleToken = exchangeData?.token || exchangeData?.user?.token;
+        const googleRole = exchangeData?.role || exchangeData?.user?.role;
+        const googleExpires = exchangeData?.expiresAt || exchangeData?.user?.expiresAt;
+        if (exchangeRes.ok && googleToken) {
+          resolvedRole = isSuperAdminEmail ? "Super Admin" : (googleRole || "Admin");
+          resolvedAllowedTabs = exchangeData?.allowedTabs;
+          resolvedCanWrite = typeof exchangeData?.canWrite === "boolean" ? exchangeData.canWrite : true;
+          googleSession = {
+            email: cleanEmail,
+            role: resolvedRole,
+            allowedTabs: resolvedAllowedTabs,
+            canWrite: resolvedCanWrite,
+            token: googleToken,
+            expiresAt: googleExpires
+          };
+        } else if (exchangeRes.status === 401 || exchangeRes.status === 403) {
+          exchangeDeniedMsg = getSafeErrorMessage(
+            exchangeData?.error,
+            "Access denied. This account is not authorized for administrator access."
+          );
+        }
+      } catch {}
+
+      if (exchangeDeniedMsg) {
+        await auth.signOut().catch(() => null);
+        throw new Error(exchangeDeniedMsg);
+      }
+
+      if (!googleSession) {
+        // Fallback single-doc lookup only if backend OAuth exchange was unreachable (e.g., static hosting)
+        if (!isSuperAdminEmail) {
+          try {
+            const { doc, getDoc } = await import("firebase/firestore");
+            const db = await getFirestoreDb();
+            const adminSnap = await getDoc(doc(db, "admins", cleanEmail));
+            if (adminSnap.exists()) {
+              const data = adminSnap.data();
+              if (data.status === "Suspended") {
+                await auth.signOut().catch(() => null);
+                throw new Error("This administrator account has been suspended by the Super Admin.");
+              }
+              resolvedRole =
+                data.role === "Viewer (Read Only)" || data.role === "Viewer"
+                  ? "Viewer (Read Only)"
+                  : data.role === "Editor"
+                  ? "Editor"
+                  : "Admin";
+              resolvedAllowedTabs = Array.isArray(data.allowedTabs) ? data.allowedTabs : DEFAULT_LIMITED_ADMIN_TABS;
+              resolvedCanWrite = typeof data.canWrite === "boolean" ? data.canWrite : true;
+            }
+          } catch (dbErr: any) {
+            if (dbErr?.message?.includes("suspended")) throw dbErr;
+          }
+        }
+
+        if (resolvedRole === "Public User") {
+          await auth.signOut().catch(() => null);
+          throw new Error("Access denied. This account is not authorized for administrator access.");
+        }
+
+        googleSession = (await createClientSignedSession(
+          cleanEmail,
+          resolvedRole as any,
+          resolvedAllowedTabs,
+          resolvedCanWrite,
+          user.displayName || undefined
+        )) as any;
       }
 
       // Background non-blocking profile update in Firestore
@@ -1158,68 +1139,6 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
         }
       })();
 
-      const authCheck = await isAuthorizedAdminEmail(cleanEmail);
-      if (!authCheck.authorized) {
-        await auth.signOut().catch(() => null);
-        throw new Error(
-          authCheck.reason ||
-            `Access Denied: The email "${cleanEmail}" has not been registered as an administrator. Only authorized admin accounts can log in.`
-        );
-      }
-
-      if (resolvedRole === "Public User") {
-        await auth.signOut().catch(() => null);
-        throw new Error(
-          `Access Denied: The email "${cleanEmail}" has not been created by the Super Admin. No unauthorized email is allowed to log in.`
-        );
-      }
-
-      let googleSession: {
-        email: string;
-        role: any;
-        allowedTabs?: AdminTabType[];
-        canWrite?: boolean;
-        token: string;
-        expiresAt: number;
-      } | null = null;
-      try {
-        const exchangeRes = await fetch("/api/admin/exchange-oauth-session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: cleanEmail,
-            uid: user.uid,
-            role: resolvedRole,
-            allowedTabs: resolvedAllowedTabs,
-            canWrite: resolvedCanWrite
-          })
-        });
-        const exchangeData = await exchangeRes.json().catch(() => ({}));
-        const googleToken = exchangeData?.token || exchangeData?.user?.token;
-        const googleRole = exchangeData?.role || exchangeData?.user?.role || resolvedRole;
-        const googleExpires = exchangeData?.expiresAt || exchangeData?.user?.expiresAt;
-        if (exchangeRes.ok && googleToken) {
-          googleSession = {
-            email: cleanEmail,
-            role: googleRole,
-            allowedTabs: exchangeData?.allowedTabs || resolvedAllowedTabs,
-            canWrite: typeof exchangeData?.canWrite === "boolean" ? exchangeData.canWrite : resolvedCanWrite,
-            token: googleToken,
-            expiresAt: googleExpires
-          };
-        }
-      } catch {}
-
-      if (!googleSession) {
-        googleSession = (await createClientSignedSession(
-          cleanEmail,
-          resolvedRole as any,
-          resolvedAllowedTabs,
-          resolvedCanWrite,
-          user.displayName || undefined
-        )) as any;
-      }
-
       const matchedUser: AdminUser = {
         username: cleanEmail,
         fullName: user.displayName || undefined,
@@ -1254,15 +1173,14 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
         err?.message?.includes("auth/unauthorized-domain");
 
       if (isUnauthorizedDomain) {
-        const domainName = typeof window !== "undefined" ? window.location.hostname : "this web domain";
         setLoginError(
-          `Google Sign-In is restricted on this web domain (${domainName}). Please sign in using your authorized Admin Email & Password above, or add '${domainName}' under Authorized Domains in Firebase Console -> Authentication -> Settings.`
+          "Google Sign-In is not available on this domain. Please sign in using your authorized Admin Email and Password above."
         );
       } else {
-        setLoginError(err.message || "Google Authentication attempt failed.");
+        setLoginError(getSafeErrorMessage(err, "Google Sign-In could not be completed. Please try again."));
       }
 
-      addTerminalLog(`🚨 [SECURITY] Google Auth Failure: ${err.code || err.message}`);
+      addTerminalLog("🚨 [SECURITY] Google sign-in attempt was unsuccessful.");
     } finally {
       clearTimeout(safetyTimer);
       setIsAuthLoading(false);
@@ -1348,10 +1266,10 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
 
       const pwRes = await fetch("/api/admin/change-password", {
         method: "POST",
-        headers: {
+        headers: getAdminAuthHeaders({
           "Content-Type": "application/json",
           "Authorization": `Bearer ${currentAdminUser?.token || ""}`
-        },
+        }),
         body: JSON.stringify({
           currentPassword: currentPasswordInput,
           newPassword: newPasswordInput
@@ -1417,14 +1335,20 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       return;
     }
 
+    const cleanTeamRole = newAdminTeamRole.trim() || "Core Team Member";
+    const resolvedAccessRole: "Admin" | "Editor" | "Viewer (Read Only)" = !newAdminCanWrite
+      ? "Viewer (Read Only)"
+      : newAdminAccessRole;
+
     setIsRegisteringAdmin(true);
     setAdminRegisterError("");
     try {
       await saveAdminOperator({
         email: cleanEmail,
         fullName: cleanName,
+        teamRole: cleanTeamRole,
         password: password || undefined,
-        role: "Admin",
+        role: resolvedAccessRole,
         allowedTabs: sanitizedTabs,
         canWrite: newAdminCanWrite,
         status: "Active",
@@ -1434,31 +1358,48 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       if (password) {
         try {
           const { initializeApp, deleteApp } = await import("firebase/app");
-          const { getAuth, createUserWithEmailAndPassword, signOut: fbSignOut } = await import("firebase/auth");
+          const { getAuth, createUserWithEmailAndPassword, sendEmailVerification, signOut: fbSignOut } = await import("firebase/auth");
           const firebaseConfig = await getFirebaseConfig();
 
           let tempApp;
           try {
             tempApp = initializeApp(firebaseConfig, "RMATempAdminRegisterApp");
-          } catch (err) {
+          } catch {
             const { getApps } = await import("firebase/app");
             const apps = getApps();
             tempApp = apps.find(app => app.name === "RMATempAdminRegisterApp") || initializeApp(firebaseConfig, "RMATempAdminRegisterApp");
           }
 
           const tempAuth = getAuth(tempApp);
-          await createUserWithEmailAndPassword(tempAuth, cleanEmail, password);
+          const newCred = await createUserWithEmailAndPassword(tempAuth, cleanEmail, password);
+          if (newCred?.user) {
+            await sendEmailVerification(newCred.user).catch(() => null);
+          }
           await fbSignOut(tempAuth);
           await deleteApp(tempApp);
         } catch (authErr: any) {
-          console.warn("Firebase Auth Soft Registration skipped:", authErr.message);
+          console.warn("Firebase Auth Soft Registration skipped:", getSafeErrorMessage(authErr, "Skipped"));
         }
       }
 
       await refreshAdminOperatorsDirectory();
 
       const wasEditing = !!editingOperatorEmail;
+      if (password) {
+        setLastProvisionedAccount({
+          fullName: cleanName,
+          teamRole: cleanTeamRole,
+          email: cleanEmail,
+          password,
+          role: resolvedAccessRole,
+          moduleCount: sanitizedTabs.length
+        });
+        setCopiedProvisionCreds(false);
+      }
+
       setNewAdminName("");
+      setNewAdminTeamRole("");
+      setNewAdminAccessRole("Admin");
       setNewAdminEmail("");
       setNewAdminPassword("");
       setNewAdminCanWrite(true);
@@ -1468,30 +1409,30 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       showFeedback(
         wasEditing
           ? password
-            ? `Updated access for ${cleanEmail} and emailed their new login credentials!`
-            : `Updated access permissions for ${cleanEmail} (${sanitizedTabs.length} modules)`
-          : `Created new Admin account for ${cleanEmail} & emailed their login credentials!`,
+            ? `Updated role & password for ${cleanName} (${cleanTeamRole})!`
+            : `Updated role & permissions for ${cleanName} (${cleanTeamRole} • ${sanitizedTabs.length} modules)`
+          : `Created Core Team Admin account for ${cleanName} (${cleanTeamRole})!`,
         "success"
       );
       addTerminalLog(
-        `🛡️ [SUPER ADMIN] ${wasEditing ? "Updated" : "Created"} Admin "${cleanEmail}" with ${sanitizedTabs.length} allowed modules [${newAdminCanWrite ? "Read & Write" : "Read-Only"}]${password ? " — Login credentials emailed to " + cleanEmail : ""}.`
+        `🛡️ [SUPER ADMIN] ${wasEditing ? "Updated" : "Created"} Core Team Admin "${cleanName}" [${cleanTeamRole}] (${cleanEmail}) with ${sanitizedTabs.length} allowed modules [${newAdminCanWrite ? "Read & Write" : "Read-Only"}].`
       );
 
       await saveAuditLog({
         adminEmail: currentEmail,
-        action: wasEditing ? "Admin Permissions Updated" : "Admin Created",
-        details: `Super Admin configured ${cleanEmail} with ${sanitizedTabs.length} modules (${newAdminCanWrite ? "Read & Write" : "Read Only"}).`
+        action: wasEditing ? "Core Team Role Updated" : "Core Team Admin Created",
+        details: `Super Admin configured ${cleanName} (${cleanEmail}) as "${cleanTeamRole}" (${resolvedAccessRole}) with ${sanitizedTabs.length} modules (${newAdminCanWrite ? "Read & Write" : "Read Only"}).`
       });
     } catch (err: any) {
-      console.error(err);
-      const errMsg = err.message || "Failed to save administrator account.";
+      const errMsg = getSafeErrorMessage(err, "Unable to save administrator account. Please try again.");
       setAdminRegisterError(errMsg);
     } finally {
       setIsRegisteringAdmin(false);
     }
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (options?: { reason?: "idle" | "manual" }) => {
+    const isIdleLock = options?.reason === "idle";
     try {
       const auth = await getFirebaseAuth();
       await auth.signOut();
@@ -1499,13 +1440,108 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       console.error(e);
     }
     setCurrentAdminUser(null);
+    setIdleWarningSeconds(null);
+    setWasAutoLockedByIdle(isIdleLock);
     if (typeof window !== "undefined") {
       localStorage.removeItem("rma_current_logged_in_user");
+      localStorage.removeItem(ADMIN_LAST_ACTIVITY_KEY);
       window.dispatchEvent(new Event("rma_admin_session_changed"));
     }
-    showFeedback("Logged out successfully.", "success");
-    addTerminalLog("🛡️ [ACCESS] Admin session closed & security lock engaged.");
+    if (isIdleLock) {
+      showFeedback("Session auto-locked after 2 minutes of inactivity.", "error");
+      addTerminalLog("🔒 [SECURITY] Admin session auto-locked after 2 minutes of inactivity.");
+    } else {
+      showFeedback("Logged out successfully.", "success");
+      addTerminalLog("🛡️ [ACCESS] Admin session closed & security lock engaged.");
+    }
   };
+
+  // Auto-lock Admin Portal after 2 minutes of user inactivity
+  useEffect(() => {
+    if (!isUnlocked) {
+      setIdleWarningSeconds(null);
+      return;
+    }
+
+    setWasAutoLockedByIdle(false);
+    const now = Date.now();
+    lastActivityRef.current = now;
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(ADMIN_LAST_ACTIVITY_KEY, String(now));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    let lastRecordedWrite = now;
+    let lockTriggered = false;
+
+    const recordActivity = () => {
+      if (lockTriggered) return;
+      const current = Date.now();
+      lastActivityRef.current = current;
+      setIdleWarningSeconds((prev) => (prev !== null ? null : prev));
+      if (current - lastRecordedWrite >= 1000) {
+        lastRecordedWrite = current;
+        try {
+          localStorage.setItem(ADMIN_LAST_ACTIVITY_KEY, String(current));
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    };
+
+    const checkInactivity = () => {
+      if (lockTriggered) return;
+      const storedRaw = typeof window !== "undefined" ? localStorage.getItem(ADMIN_LAST_ACTIVITY_KEY) : null;
+      const storedTs = storedRaw ? Number(storedRaw) : 0;
+      const effectiveLastActive = Math.max(lastActivityRef.current, isNaN(storedTs) ? 0 : storedTs);
+      const elapsed = Date.now() - effectiveLastActive;
+      const remaining = ADMIN_IDLE_LOCK_MS - elapsed;
+
+      if (remaining <= 0) {
+        lockTriggered = true;
+        handleSignOut({ reason: "idle" });
+        return;
+      }
+
+      if (remaining <= ADMIN_IDLE_WARNING_MS) {
+        setIdleWarningSeconds(Math.max(1, Math.ceil(remaining / 1000)));
+      } else {
+        setIdleWarningSeconds((prev) => (prev !== null ? null : prev));
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        checkInactivity();
+      }
+    };
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      "mousemove",
+      "mousedown",
+      "keydown",
+      "scroll",
+      "touchstart",
+      "pointerdown",
+      "click"
+    ];
+
+    activityEvents.forEach((evt) => window.addEventListener(evt, recordActivity, { passive: true }));
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    const intervalId = window.setInterval(checkInactivity, 1000);
+
+    return () => {
+      activityEvents.forEach((evt) => window.removeEventListener(evt, recordActivity));
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [isUnlocked]);
 
   const handleClearAccessLogs = () => {
     if (!isSuperAdmin) {
@@ -1588,21 +1624,21 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     return () => window.removeEventListener("rma_marquee_updated", handleMarqueeUpdate);
   }, [isUnlocked]);
 
-  // Load live Firebase configuration metadata for the diagnostics panel
   useEffect(() => {
-    if (!isUnlocked) return;
-    const fetchFirebaseConfig = async () => {
+    let active = true;
+    const loadG3Meet = async () => {
+      if (!isUnlocked) return;
       try {
-        const info = await getFirebaseConfigInfo();
-        setProjectId(info.projectId);
-        setDatabaseId(info.firestoreDatabaseId);
-        setDbStatus("Online (Connected)");
-      } catch (err) {
-        console.warn("Failed to load Firebase Config Info:", err);
-        setDbStatus("Firebase unreachable");
-      }
+        const cfg = await getG3MeetConfig();
+        if (active) setG3MeetConfig(cfg);
+      } catch {}
     };
-    fetchFirebaseConfig();
+    loadG3Meet();
+    window.addEventListener("rma_g3_meet_updated", loadG3Meet);
+    return () => {
+      active = false;
+      window.removeEventListener("rma_g3_meet_updated", loadG3Meet);
+    };
   }, [isUnlocked]);
 
   // Real-time listener for registrations collection
@@ -1615,7 +1651,6 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     const setupOnSnapshot = async () => {
       try {
         if (typeof window !== "undefined" && ((window as any).__rma_firestore_disabled || localStorage.getItem("rma_firestore_disabled") === "true")) {
-          setDbStatus("Offline Mode (Local Cache Active)");
           return;
         }
         const { collection, onSnapshot, query, orderBy } = await import("firebase/firestore");
@@ -1637,17 +1672,8 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
           if (typeof window !== "undefined") {
             localStorage.setItem("rma_registrations", JSON.stringify(fbList));
           }
-          
-          setLastSyncTime(new Date().toLocaleTimeString());
-          setCacheStatus("Streaming Updates (Live Snapshot Listener Active)");
-          setDbStatus("Online (Real-time Feed)");
         }, (err: any) => {
           console.warn("Real-time registration snapshot error:", err);
-          if (err?.code === "permission-denied") {
-            setDbStatus("Firebase Auth Required (Sign in with Google/Firebase)");
-          } else {
-            setDbStatus("Permission / Sync blocked");
-          }
         });
       } catch (e) {
         console.warn("Failed to subscribe to registrations snapshot:", e);
@@ -1738,15 +1764,8 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
         setRegistrations(data);
         const checkList = await getVisitorCheckIns();
         setVisitorCheckins(checkList);
-        
-        // Sync diagnostics metadata
-        setLastSyncTime(new Date().toLocaleTimeString());
-        setCacheStatus("Background Pull Active (Automatic 30s Cycles)");
-        setDbStatus("Online (Connected)");
-        addTerminalLog("🌐 [SYNC] Background sync complete. Registry database updated from Firestore.");
       } catch (e) {
         console.warn("Background sync failed:", e);
-        setDbStatus("Sync failure");
       }
     }, 30000); // 30 seconds
 
@@ -1781,18 +1800,9 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       setMarqueeEnabled(config.enabled);
       setMarqueeMessages(config.messages);
 
-      // Sync diagnostics metadata
-      const stamp = new Date().toLocaleTimeString();
-      setLastSyncTime(stamp);
-      setCacheStatus("Initial Direct Load");
-      setDbStatus("Online (Connected)");
-
       showFeedback("Live registry database synchronized.", "success");
-      addTerminalLog("🌐 [SYNC] Databank synced cleanly. Loaded " + data.length + " candidate rows.");
-      addTerminalLog("👥 [SYNC] Loaded " + checkList.length + " live guest check-ins.");
     } catch (e: any) {
       console.error(e);
-      setDbStatus("Database offline");
       showFeedback("Loaded cached local registers.", "error");
     } finally {
       setIsLoading(false);
@@ -1804,8 +1814,6 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     if (!isUnlocked) return;
     try {
       setIsRefreshingCloud(true);
-      setDbStatus("Reconnecting...");
-      addTerminalLog("🔄 [CLOUD] Initiating administrative Sync Now command...");
       
       // 1. Clear stale cache (keep rma_custom_saved_courses intact so custom courses are preserved)
       if (typeof window !== "undefined") {
@@ -1814,87 +1822,24 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
         localStorage.removeItem("rma_events");
         localStorage.removeItem("rma_email_logs");
       }
-      addTerminalLog("🧹 [CLOUD] Local browser caches and database index tables purged successfully.");
 
       // 2. Reconnect listeners
       setListenerTriggerCount(prev => prev + 1);
-      addTerminalLog("⚡ [CLOUD] Unsubscribed and reconnected all live Firestore snapshot listeners.");
 
       // 3. Reload Firestore data directly bypassing caches
-      const freshData = await getRegistrations(true); // force fresh directly from Firestore Server!
+      const freshData = await getRegistrations(true);
       setRegistrations(freshData);
       
-      const checkList = await getVisitorCheckIns(); // refresh guest check-ins
+      const checkList = await getVisitorCheckIns();
       setVisitorCheckins(checkList);
       
-      const stamp = new Date().toLocaleTimeString();
-      setLastSyncTime(stamp);
-      setCacheStatus("Bypassed SDK Cache (Forced Direct Cloud Pull)");
-      setDbStatus("Online (Real-time Feed)");
-      
-      showFeedback("Forced synchronization complete! Real-time listeners reconnected and cache cleared.", "success");
-      addTerminalLog(`🚀 [CLOUD] Synchronized ${freshData.length} live registration rows directly from Firestore.`);
+      showFeedback("Refresh complete. Latest records loaded.", "success");
     } catch (err: any) {
-      console.error(err);
-      setDbStatus("Offline");
-      showFeedback(`Cloud sync failed: ${err.message || String(err)}`, "error");
-      addTerminalLog(`❌ [CLOUD] Sync error occurred: ${err.message || String(err)}`);
+      const safeMsg = getSafeErrorMessage(err, "Cloud synchronization could not be completed. Please try again.");
+      showFeedback(safeMsg, "error");
     } finally {
       setIsRefreshingCloud(false);
     }
-  };
-
-  // Run safe Firestore diagnostic (confirms active project ID, database ID, and test write/read without exposing credentials)
-  const handleRunDbDiagnostic = async () => {
-    setIsRunningDbDiag(true);
-    try {
-      const result = await runFirestoreConnectionDiagnostic();
-      setDbDiagResult(result);
-      setProjectId(result.projectId);
-      setDatabaseId(result.databaseId);
-      if (result.ok) {
-        addTerminalLog(
-          `✅ [DIAGNOSTIC] Firestore test write/read PASSED in ${result.latencyMs}ms (Project: ${result.projectId}, DB: ${result.databaseId}, Auth: ${result.authSignedIn ? result.authEmail : "Not signed into Firebase Auth"}).`
-        );
-        showFeedback(`Firestore connection test passed (${result.latencyMs}ms).`, "success");
-      } else {
-        addTerminalLog(
-          `❌ [DIAGNOSTIC] Firestore test write/read FAILED (Project: ${result.projectId}, DB: ${result.databaseId}): ${result.error || "Unknown error"}`
-        );
-        showFeedback(`Firestore connection test failed: ${result.error || "Unknown error"}`, "error");
-      }
-    } catch (err: any) {
-      addTerminalLog(`❌ [DIAGNOSTIC] Error running connection test: ${err?.message || String(err)}`);
-      showFeedback("Failed to run database diagnostic.", "error");
-    } finally {
-      setIsRunningDbDiag(false);
-    }
-  };
-
-  const getConnectionIndicator = () => {
-    const statusLower = dbStatus.toLowerCase();
-    if (statusLower.includes("online") || statusLower.includes("streaming") || statusLower.includes("real-time") || statusLower.includes("connected") || statusLower.includes("active")) {
-      return (
-        <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full inline-block animate-ping"></span>
-          🟢 Connected to Firestore
-        </span>
-      );
-    }
-    if (statusLower.includes("connecting") || statusLower.includes("syncing") || statusLower.includes("reconnecting")) {
-      return (
-        <span className="text-xs font-mono font-bold text-amber-500 dark:text-amber-400 flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 bg-amber-400 rounded-full inline-block animate-pulse"></span>
-          🟡 Reconnecting...
-        </span>
-      );
-    }
-    return (
-      <span className="text-xs font-mono font-bold text-rose-500 dark:text-rose-400 flex items-center gap-1.5">
-        <span className="w-1.5 h-1.5 bg-rose-500 rounded-full inline-block"></span>
-        🔴 Offline
-      </span>
-    );
   };
 
   const addTerminalLog = (log: string) => {
@@ -1927,6 +1872,45 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       showFeedback("Failed to update announcement scroller.", "error");
     } finally {
       setIsSavingMarquee(false);
+    }
+  };
+
+  const handleSaveG3MeetConfig = async (andOpenBroadcast = false) => {
+    if (!hasWriteAccess) {
+      showFeedback("Read-only access: you do not have permission to update the G3 Meet room.", "error");
+      return;
+    }
+    setIsSavingG3Meet(true);
+    try {
+      const saved = await saveG3MeetConfig({
+        ...g3MeetConfig,
+        updatedBy: currentEmail || "Admin"
+      });
+      setG3MeetConfig(saved);
+      showFeedback(
+        saved.meetUrl
+          ? "Saved G3 Google Meet link and synced to the /g3 website page!"
+          : "Updated G3 Summit room settings.",
+        "success"
+      );
+      addTerminalLog(
+        `🎥 [G3 MEET] Updated Google Meet venue (${saved.status.toUpperCase()}) -> ${saved.meetUrl || "(standby / empty)"}`
+      );
+      saveAuditLog({
+        adminEmail: currentEmail || "Admin",
+        action: "G3 Google Meet Venue Updated",
+        details: `Status: ${saved.status}, Enabled: ${saved.enabled}, Meet URL: ${saved.meetUrl || "(not set)"}`
+      }).catch(() => null);
+
+      if (andOpenBroadcast) {
+        setG3BroadcastTemplate(saved.status === "live" ? "live-now" : "meet-reminder");
+        setIsG3BroadcastModalOpen(true);
+      }
+    } catch (err: any) {
+      console.error(err);
+      showFeedback(getSafeErrorMessage(err, "Failed to save G3 Google Meet configuration."), "error");
+    } finally {
+      setIsSavingG3Meet(false);
     }
   };
 
@@ -2205,6 +2189,14 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     let listToExport = filteredRegistrations;
     if (activeTab === "reg-cii") {
       listToExport = filteredRegistrations.filter(reg => reg.profileType?.startsWith("cii"));
+    } else if (activeTab === "reg-g3") {
+      listToExport = filteredRegistrations.filter(
+        reg =>
+          reg.programType?.toLowerCase() === "g3" ||
+          reg.profileType?.toLowerCase() === "g3" ||
+          (reg.programName || "").toLowerCase().includes("g3") ||
+          (reg.registrationId || "").toUpperCase().startsWith("G3")
+      );
     } else if (activeTab === "reg-rma") {
       listToExport = filteredRegistrations.filter(reg => !reg.profileType?.startsWith("cii"));
     }
@@ -2251,7 +2243,7 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
     const link = document.createElement("a");
     link.setAttribute("href", url);
     
-    const fileNameScope = activeTab === "reg-cii" ? "CII" : "RMA";
+    const fileNameScope = activeTab === "reg-cii" ? "CII" : activeTab === "reg-g3" ? "G3_Summit" : "RMA";
     link.setAttribute("download", `RMA_${fileNameScope}_Candidates_Extract_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
@@ -2426,7 +2418,7 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
       
     } catch (err: any) {
       console.error("Bulk CSV import failure:", err);
-      showFeedback(err?.message || "Error processing CSV file. Please verify CSV structural schema.", "error");
+      showFeedback(getSafeErrorMessage(err, "Error processing CSV file. Please verify CSV structural schema."), "error");
     } finally {
       setIsLoading(false);
     }
@@ -2564,6 +2556,20 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
               Right Minds Africa Operations Deck
             </span>
           </div>
+
+          {wasAutoLockedByIdle && (
+            <div className="mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
+              <Lock size={15} className="text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-extrabold text-[11px] uppercase tracking-wider text-amber-800">
+                  Session Auto-Locked
+                </p>
+                <p className="text-[11px] text-amber-800/90 mt-0.5 leading-snug">
+                  Your backend session was automatically locked after 2 minutes of inactivity. Sign in again to continue.
+                </p>
+              </div>
+            </div>
+          )}
 
           <form onSubmit={isForgotPasswordMode ? handleForgotPasswordSubmit : handleLoginSubmit} className="space-y-4">
             
@@ -2712,7 +2718,7 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
         currentAdminName={currentAdminUser?.fullName}
         userRole={userRole}
         allowedTabs={effectiveAllowedTabs}
-        onSignOut={handleSignOut}
+        onSignOut={() => handleSignOut({ reason: "manual" })}
         onGoBackToWebsite={onBack}
         isOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
@@ -2740,7 +2746,6 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
             setQuickCreateModalTab("announcement");
             setIsQuickCreateModalOpen(true);
           }}
-          onToggleTerminal={() => setShowTerminalConsole(prev => !prev)}
           onOpenChangePasswordModal={() => setIsChangePasswordModalOpen(true)}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
@@ -2749,25 +2754,17 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
         {/* Dynamic page content panel frame */}
         <main className="flex-1 p-4 sm:p-6 md:p-8 max-w-7xl w-full mx-auto space-y-6">
 
-          {/* Real-time Firestore Diagnostics Console Panel */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-emerald-50 rounded-lg text-emerald-700">
-                  <Database className="w-5 h-5 animate-pulse" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    Live Registry Databank Status
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-100 text-emerald-800">
-                      <span className="w-1.5 h-1.5 mr-1 bg-emerald-500 rounded-full animate-ping"></span>
-                      Single Source of Truth Active
-                    </span>
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Real-time diagnostics and cache-bypass controls from Firestore.</p>
-                </div>
+          {/* Compact Quick Sync & Sheet Import Bar on Dashboard / Registration Views */}
+          {["dashboard", "reg-cii", "reg-rma", "reg-g3"].includes(activeTab) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-xs">
+              <div className="text-left">
+                <span className="text-xs font-extrabold text-slate-800 uppercase tracking-tight">
+                  Registry Actions
+                </span>
+                <span className="ml-2 text-xs font-mono text-slate-500">
+                  ({registrations.length} total records)
+                </span>
               </div>
-              
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -2778,87 +2775,19 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                   Import G3 / Sheet
                 </button>
                 <button
-                  type="button"
-                  onClick={handleRunDbDiagnostic}
-                  disabled={isRunningDbDiag}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition duration-150 disabled:opacity-50 cursor-pointer"
-                >
-                  <ShieldCheck className={`w-3.5 h-3.5 text-emerald-700 ${isRunningDbDiag ? "animate-pulse" : ""}`} />
-                  {isRunningDbDiag ? "Testing DB..." : "Test Connection"}
-                </button>
-                <button
                   onClick={handleSyncNow}
                   disabled={isRefreshingCloud}
                   className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#103D2E] bg-emerald-50 hover:bg-emerald-100/80 active:bg-emerald-100 border border-emerald-200/50 rounded-xl transition duration-150 disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCloud ? "animate-spin" : ""}`} />
-                  {isRefreshingCloud ? "Syncing..." : "Sync Now"}
+                  {isRefreshingCloud ? "Refreshing..." : "Refresh Data"}
                 </button>
               </div>
             </div>
+          )}
 
-            <div className="grid grid-cols-2 lg:grid-cols-6 gap-3.5 pt-1">
-              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1">
-                <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider block">Firebase Project ID</span>
-                <span className="text-xs font-mono font-medium text-slate-900 truncate block" title={projectId}>{projectId}</span>
-              </div>
-              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1">
-                <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider block">Firestore Database ID</span>
-                <span className="text-xs font-mono font-medium text-slate-900 truncate block" title={databaseId}>{databaseId}</span>
-              </div>
-              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1">
-                <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider block">Total Documents</span>
-                <span className="text-xs font-mono font-bold text-slate-900 block">{registrations.length} docs</span>
-              </div>
-              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1">
-                <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider block">Last Server Sync</span>
-                <span className="text-xs font-mono font-semibold text-[#103D2E] block">{lastSyncTime}</span>
-              </div>
-              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1">
-                <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider block">Cache Policy</span>
-                <span className="text-xs font-semibold text-slate-700 truncate block" title={cacheStatus}>{cacheStatus}</span>
-              </div>
-              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1">
-                <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider block">Firestore Connection</span>
-                {getConnectionIndicator()}
-              </div>
-            </div>
-
-            {dbDiagResult && (
-              <div
-                className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                  dbDiagResult.ok
-                    ? "bg-emerald-50/70 border-emerald-200 text-emerald-900"
-                    : "bg-rose-50/80 border-rose-200 text-rose-900"
-                }`}
-              >
-                <div className="space-y-0.5 text-left">
-                  <div className="font-bold flex flex-wrap items-center gap-2">
-                    <span>{dbDiagResult.ok ? "Firestore Test Write/Read Passed" : "Firestore Test Write/Read Failed"}</span>
-                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/80 border border-current/15">
-                      {dbDiagResult.latencyMs}ms
-                    </span>
-                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/80 border border-current/15">
-                      Write: {dbDiagResult.writeSucceeded ? "OK" : "FAIL"} • Read: {dbDiagResult.readSucceeded ? "OK" : "FAIL"}
-                    </span>
-                  </div>
-                  <div className="text-[11px] font-mono opacity-85">
-                    Project: {dbDiagResult.projectId} • Database: {dbDiagResult.databaseId} • Firebase Auth:{" "}
-                    {dbDiagResult.authSignedIn ? `Active (${dbDiagResult.authEmail || "Verified"})` : "Not signed in (use Google Sign-In for protected cloud reads)"}
-                  </div>
-                  {dbDiagResult.error && (
-                    <div className="text-[11px] font-medium text-rose-700">Error: {dbDiagResult.error}</div>
-                  )}
-                </div>
-                <span className="text-[10px] font-mono opacity-75 shrink-0">
-                  Checked {new Date(dbDiagResult.checkedAt).toLocaleTimeString()}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Internship Application Form & Spreadsheet Backend Toolbar */}
-          {activeTab !== "google-forms" && (
+          {/* Internship Application Form & Spreadsheet Controls (Volunteers Tab Only) */}
+          {activeTab === "volunteers" && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="space-y-0.5 text-left">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -2870,7 +2799,7 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Manage active Internship Form mode, access Google Sheets (olosundelouis@gmail.com), export CSV, or view Full Screen.
+                  Switch active Internship Form mode, open Google Sheets, export CSV, or view full screen.
                 </p>
               </div>
 
@@ -2991,9 +2920,6 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                     setQuickCreateModalTab("announcement");
                     setIsQuickCreateModalOpen(true);
                   }}
-                  latestLogs={terminalLogs}
-                  pendingSyncCount={pendingSyncCount}
-                  failedSubmissionsCount={failedSubmissionsCount}
                 />
               </motion.div>
             )}
@@ -3083,6 +3009,291 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
               </motion.div>
             )}
 
+            {/* Tab: G3 Summit 2026/2027 Registry */}
+            {activeTab === "reg-g3" && (() => {
+              const isG3Reg = (reg: Registration) =>
+                reg.programType?.toLowerCase() === "g3" ||
+                reg.profileType?.toLowerCase() === "g3" ||
+                (reg.programName || "").toLowerCase().includes("g3") ||
+                (reg.registrationId || "").toUpperCase().startsWith("G3");
+              const g3All = registrations.filter(isG3Reg);
+              const g3Filtered = filteredRegistrations.filter(isG3Reg);
+
+              return (
+                <motion.div key="reg-g3" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-4">
+                  <div className="bg-gradient-to-r from-[#0F2942] via-[#133857] to-[#1A2E26] text-white p-5 sm:p-6 rounded-2xl border border-orange-400/25 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-left">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-orange-500/20 border border-orange-400/30 text-orange-300 text-[10px] font-black uppercase tracking-widest">
+                        <span>G3 Summit 2026/2027</span>
+                        <span>•</span>
+                        <span>{g3All.length} Registrants</span>
+                      </div>
+                      <h3 className="text-lg sm:text-xl font-black font-display tracking-tight">
+                        G3 Summit — The Relevance Question
+                      </h3>
+                      <p className="text-xs text-slate-300">
+                        Manage G3 Summit attendees stored in Cloud Firestore, sync new responses from your Google Sheet, or export the attendance CSV.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setG3BroadcastTemplate(g3MeetConfig.status === "live" ? "live-now" : "meet-reminder");
+                          setIsG3BroadcastModalOpen(true);
+                        }}
+                        className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer shadow-md inline-flex items-center gap-1.5"
+                      >
+                        <Send size={14} />
+                        <span>Message All G3 Participants</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsG3ImportModalOpen(true)}
+                        className="px-4 py-2.5 bg-orange-500 hover:bg-orange-400 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer shadow-md"
+                      >
+                        Import G3 / Sheet
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportCSV}
+                        className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold uppercase tracking-wider rounded-xl transition-all cursor-pointer"
+                      >
+                        Export G3 CSV
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* G3 Summit Website Venue (Google Meet Room Manager) */}
+                  <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4 text-left">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                          <Video size={18} />
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-sm font-black uppercase tracking-wide text-slate-900">
+                              Website Virtual Venue — Google Meet Link
+                            </h4>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                                g3MeetConfig.status === "live" && g3MeetConfig.meetUrl
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : g3MeetConfig.meetUrl
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {g3MeetConfig.status === "live" && g3MeetConfig.meetUrl
+                                ? "LIVE ON /g3 PAGE"
+                                : g3MeetConfig.meetUrl
+                                ? "PUBLISHED ON /g3"
+                                : "AWAITING LINK"}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Paste your Google Meet link below to display the live G3 Summit session room directly on <span className="font-mono text-slate-700 font-semibold">/g3</span>.
+                          </p>
+                        </div>
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer shrink-0 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={g3MeetConfig.enabled}
+                          onChange={(e) =>
+                            setG3MeetConfig((prev) => ({ ...prev, enabled: e.target.checked }))
+                          }
+                          className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                        />
+                        <span>Show Venue on /g3 Website</span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                      <div className="md:col-span-7">
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                          Google Meet Link or Room Code *
+                        </label>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={g3MeetConfig.meetUrl}
+                            onChange={(e) =>
+                              setG3MeetConfig((prev) => ({ ...prev, meetUrl: e.target.value }))
+                            }
+                            placeholder="https://meet.google.com/xxx-xxxx-xxx"
+                            className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                          />
+                          {normalizeGoogleMeetUrl(g3MeetConfig.meetUrl) && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const clean = normalizeGoogleMeetUrl(g3MeetConfig.meetUrl);
+                                  if (clean && typeof window !== "undefined") {
+                                    navigator.clipboard.writeText(clean);
+                                    setCopiedG3MeetUrl(true);
+                                    setTimeout(() => setCopiedG3MeetUrl(false), 2000);
+                                  }
+                                }}
+                                className="px-3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Copy size={13} />
+                                <span>{copiedG3MeetUrl ? "Copied" : "Copy"}</span>
+                              </button>
+                              <a
+                                href={normalizeGoogleMeetUrl(g3MeetConfig.meetUrl)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-3 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-xl inline-flex items-center gap-1"
+                              >
+                                <ExternalLink size={13} />
+                                <span>Test</span>
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="md:col-span-5">
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                          Session Room Status
+                        </label>
+                        <select
+                          value={g3MeetConfig.status}
+                          onChange={(e) =>
+                            setG3MeetConfig((prev) => ({
+                              ...prev,
+                              status: e.target.value as G3MeetConfig["status"]
+                            }))
+                          }
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                        >
+                          <option value="upcoming">Upcoming Session (Link Ready)</option>
+                          <option value="live">Live Now (Highlight Room on /g3)</option>
+                          <option value="standby">Standby (Between Sessions)</option>
+                        </select>
+                      </div>
+
+                      <div className="md:col-span-6">
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                          Active Session Title
+                        </label>
+                        <input
+                          type="text"
+                          value={g3MeetConfig.sessionTitle}
+                          onChange={(e) =>
+                            setG3MeetConfig((prev) => ({ ...prev, sessionTitle: e.target.value }))
+                          }
+                          placeholder="Week 01 Opening Session — The Relevance Question"
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                        />
+                      </div>
+
+                      <div className="md:col-span-6">
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                          Date &amp; Time Schedule Label
+                        </label>
+                        <input
+                          type="text"
+                          value={g3MeetConfig.scheduleLabel}
+                          onChange={(e) =>
+                            setG3MeetConfig((prev) => ({ ...prev, scheduleLabel: e.target.value }))
+                          }
+                          placeholder="Saturday • 8:00 PM WAT"
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                        />
+                      </div>
+
+                      <div className="md:col-span-12">
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                          Participant Room Instructions
+                        </label>
+                        <input
+                          type="text"
+                          value={g3MeetConfig.instructions}
+                          onChange={(e) =>
+                            setG3MeetConfig((prev) => ({ ...prev, instructions: e.target.value }))
+                          }
+                          placeholder="Instructions displayed inside the G3 Meet room card on /g3"
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                      <span className="text-[11px] text-slate-400">
+                        {g3MeetConfig.updatedAt
+                          ? `Last synced: ${new Date(g3MeetConfig.updatedAt).toLocaleString()}`
+                          : "Saved directly to Cloud Firestore (settings/g3_summit)."}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isSavingG3Meet || !hasWriteAccess}
+                          onClick={() => handleSaveG3MeetConfig(false)}
+                          className="px-4 py-2 bg-[#0F2942] hover:bg-[#163a5c] text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer disabled:opacity-50"
+                        >
+                          {isSavingG3Meet ? "Saving..." : "Save Meet Link to Website"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSavingG3Meet || !hasWriteAccess}
+                          onClick={() => handleSaveG3MeetConfig(true)}
+                          className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <Send size={13} />
+                          <span>Save &amp; Email All Participants</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <DatatableView
+                    registrations={g3All}
+                    filteredRegistrations={g3Filtered}
+                    searchQuery={searchQuery}
+                    setSearchQuery={setSearchQuery}
+                    selectedProfileFilter={selectedProfileFilter}
+                    setSelectedProfileFilter={setSelectedProfileFilter}
+                    selectedLocationFilter={selectedLocationFilter}
+                    setSelectedLocationFilter={setSelectedLocationFilter}
+                    selectedStatusFilter={selectedStatusFilter}
+                    setSelectedStatusFilter={setSelectedStatusFilter}
+                    selectedDateFilter={selectedDateFilter}
+                    setSelectedDateFilter={setSelectedDateFilter}
+                    selectedPaymentStatusFilter={selectedPaymentStatusFilter}
+                    setSelectedPaymentStatusFilter={setSelectedPaymentStatusFilter}
+                    registryGroupFilter={registryGroupFilter}
+                    setRegistryGroupFilter={setRegistryGroupFilter}
+                    uniqueLocations={uniqueLocations}
+                    onSelectMember={setSelectedMemberProfile}
+                    onClearFilters={handleClearFilters}
+                    onQuickCreateMember={() => {
+                      setQuickCreateModalTab("member");
+                      setIsQuickCreateModalOpen(true);
+                    }}
+                    onExportCSV={handleExportCSV}
+                    onImportCSV={handleImportCSV}
+                    onOpenG3Import={() => setIsG3ImportModalOpen(true)}
+                    getProfileLabel={getProfileLabel}
+                    getProfileBadgeTheme={getProfileBadgeTheme}
+                    getStatusBadgeColor={getStatusBadgeColor}
+                    forceSegment="g3"
+                  />
+                </motion.div>
+              );
+            })()}
+
+            {/* Tab: Hangout with SMD 2027 Registrations */}
+            {activeTab === "reg-smd" && (
+              <motion.div key="reg-smd" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                <AdminSmdRegistrations />
+              </motion.div>
+            )}
+
             {/* Tab: Live Visitors monitoring tool */}
             {activeTab === "visitors-live" && (
               <motion.div key="visitors-live" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -3154,36 +3365,233 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                         <ShieldCheck size={22} />
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-base font-black uppercase text-slate-900 tracking-tight">
-                            Super Admin Sovereign Control Center
+                            Core Team Accounts &amp; Role Assignment
                           </h3>
                           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300">
-                            System Owner Only
+                            Super Admin Control
                           </span>
                         </div>
                         <span className="text-xs text-slate-500 block mt-0.5">
-                          Create sub-administrators, set their login credentials, and choose the exact modules &amp; permissions they can access.
+                          Create admin accounts for your Core Team, assign their organizational role, and choose the exact backend tabs they can manage.
                         </span>
                       </div>
                     </div>
                   </div>
 
+                  {/* Core Team Quick-Provision Bar */}
+                  <div className="p-4 sm:p-5 bg-gradient-to-r from-[#0F2942] via-[#103D2E] to-[#0A1F18] rounded-2xl text-white space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[10px] font-black uppercase tracking-widest text-amber-300">
+                          Core Team Roster — 1-Click Account Setup
+                        </p>
+                        <p className="text-xs text-slate-300 mt-0.5">
+                          Click a Core Team member below to pre-fill their name, role, and recommended permissions, then enter their real email &amp; password.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingOperatorEmail(null);
+                          setNewAdminName("");
+                          setNewAdminTeamRole("");
+                          setNewAdminAccessRole("Admin");
+                          setNewAdminEmail("");
+                          setNewAdminPassword("");
+                          setNewAdminCanWrite(true);
+                          setNewAdminAllowedTabs([...DEFAULT_LIMITED_ADMIN_TABS]);
+                          setAdminRegisterError("");
+                        }}
+                        className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white border border-white/15 rounded-xl text-[10px] font-black uppercase tracking-wider cursor-pointer shrink-0"
+                      >
+                        + Custom Core Team Member
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {[
+                        {
+                          name: "Gracious-Esther",
+                          teamRole: "Founder & Executive Director",
+                          presetId: "core-executive",
+                          matchKeywords: ["gracious", "founder", "executive director"]
+                        },
+                        {
+                          name: "Godwin",
+                          teamRole: "Manager (Admin)",
+                          presetId: "core-admin-manager",
+                          matchKeywords: ["godwin", "manager (admin)", "operations manager"]
+                        },
+                        {
+                          name: "Abana Ogechukwu Esther",
+                          teamRole: "Content Team Lead & Project Coordinator",
+                          presetId: "core-content-lead",
+                          matchKeywords: ["abana", "ogechukwu", "content team lead"]
+                        }
+                      ].map((member) => {
+                        const existingOp = adminOperatorsList.find((op) => {
+                          const hay = `${op.fullName || ""} ${op.teamRole || ""} ${op.email}`.toLowerCase();
+                          return member.matchKeywords.some((k) => hay.includes(k));
+                        });
+                        const preset = ADMIN_ACCESS_PRESETS.find((p) => p.id === member.presetId);
+
+                        return (
+                          <div
+                            key={member.name}
+                            className="p-3.5 rounded-xl bg-white/10 border border-white/15 flex flex-col justify-between gap-2.5"
+                          >
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-xs font-black text-white truncate">{member.name}</p>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 ${
+                                    existingOp
+                                      ? "bg-emerald-400/20 text-emerald-200 border border-emerald-400/30"
+                                      : "bg-amber-400/20 text-amber-200 border border-amber-400/30"
+                                  }`}
+                                >
+                                  {existingOp ? "Account Active" : "No Account Yet"}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-amber-200/90 font-semibold leading-snug">
+                                {member.teamRole}
+                              </p>
+                              {existingOp && (
+                                <p className="text-[10px] font-mono text-slate-300 truncate">
+                                  {existingOp.email}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (existingOp) {
+                                  setEditingOperatorEmail(existingOp.email);
+                                  setNewAdminName(existingOp.fullName || member.name);
+                                  setNewAdminTeamRole(existingOp.teamRole || member.teamRole);
+                                  setNewAdminAccessRole(
+                                    existingOp.role === "Editor"
+                                      ? "Editor"
+                                      : existingOp.role === "Viewer (Read Only)"
+                                      ? "Viewer (Read Only)"
+                                      : "Admin"
+                                  );
+                                  setNewAdminEmail(existingOp.email);
+                                  setNewAdminPassword("");
+                                  setNewAdminCanWrite(existingOp.canWrite !== false);
+                                  setNewAdminAllowedTabs(
+                                    ((existingOp.allowedTabs && existingOp.allowedTabs.length > 0
+                                      ? existingOp.allowedTabs
+                                      : preset?.tabs || DEFAULT_LIMITED_ADMIN_TABS) as AdminTabType[])
+                                  );
+                                } else {
+                                  setEditingOperatorEmail(null);
+                                  setNewAdminName(member.name);
+                                  setNewAdminTeamRole(member.teamRole);
+                                  setNewAdminAccessRole("Admin");
+                                  setNewAdminEmail("");
+                                  setNewAdminPassword("");
+                                  setNewAdminCanWrite(preset ? preset.canWrite : true);
+                                  setNewAdminAllowedTabs(
+                                    preset ? [...preset.tabs] : [...DEFAULT_LIMITED_ADMIN_TABS]
+                                  );
+                                }
+                                setAdminRegisterError("");
+                              }}
+                              className={`w-full py-1.5 px-3 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
+                                existingOp
+                                  ? "bg-white/15 hover:bg-white/25 text-white"
+                                  : "bg-amber-400 hover:bg-amber-300 text-slate-950"
+                              }`}
+                            >
+                              {existingOp ? "Edit Role & Tabs" : "Create Admin Account"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Provisioned Account Copyable Credentials Banner */}
+                  {lastProvisionedAccount && (
+                    <div className="p-4 sm:p-5 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-black uppercase tracking-wider text-emerald-900">
+                            ✅ Core Team Account Ready — Share Login Details
+                          </p>
+                          <p className="text-[11px] text-emerald-800 mt-0.5">
+                            {lastProvisionedAccount.fullName} ({lastProvisionedAccount.teamRole}) can now sign in with email &amp; password (or Google Sign-In if using Gmail).
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const portalUrl = typeof window !== "undefined" ? `${window.location.origin}/admin` : "https://rmahub.ai.studio/admin";
+                              const msg = [
+                                `Hello ${lastProvisionedAccount.fullName},`,
+                                `Your Right-Minds Africa Hub Core Team Admin account is ready.`,
+                                ``,
+                                `Portal URL: ${portalUrl}`,
+                                `Role: ${lastProvisionedAccount.teamRole} (${lastProvisionedAccount.role})`,
+                                `Login Email: ${lastProvisionedAccount.email}`,
+                                `Temporary Password: ${lastProvisionedAccount.password}`,
+                                ``,
+                                `Please sign in and change your password from the top bar after logging in.`
+                              ].join("\n");
+                              navigator.clipboard?.writeText(msg).then(() => {
+                                setCopiedProvisionCreds(true);
+                                showFeedback("Login invite copied to clipboard!", "success");
+                              }).catch(() => null);
+                            }}
+                            className="px-3.5 py-2 bg-[#103D2E] hover:bg-[#09241b] text-amber-300 rounded-xl text-[10px] font-black uppercase tracking-wider cursor-pointer"
+                          >
+                            {copiedProvisionCreds ? "Copied!" : "Copy Invite for WhatsApp / Email"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLastProvisionedAccount(null)}
+                            className="px-2.5 py-2 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded-xl text-[10px] font-bold cursor-pointer"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-white p-3 rounded-xl border border-emerald-200/80 font-mono">
+                        <div>
+                          <span className="text-slate-400 block text-[9px] uppercase font-sans font-bold">Email</span>
+                          <span className="text-slate-900 font-bold break-all">{lastProvisionedAccount.email}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[9px] uppercase font-sans font-bold">Password</span>
+                          <span className="text-slate-900 font-bold">{lastProvisionedAccount.password}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[9px] uppercase font-sans font-bold">Role &amp; Scope</span>
+                          <span className="text-emerald-800 font-bold">{lastProvisionedAccount.teamRole} ({lastProvisionedAccount.moduleCount} tabs)</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 pt-2">
-                    {/* Left Column (7 cols): Create / Edit Limited Admin & Module Matrix */}
+                    {/* Left Column (7 cols): Create / Edit Core Team Admin & Module Matrix */}
                     <div className="xl:col-span-7 space-y-6">
                       <div className="p-6 bg-slate-50 border border-slate-200 rounded-2xl space-y-5">
                         <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                           <div>
                             <h4 className="text-xs font-black uppercase text-[#103D2E] tracking-wider">
                               {editingOperatorEmail
-                                ? `✏️ Editing Admin Permissions: ${editingOperatorEmail}`
-                                : "➕ Create New Limited Admin Account"}
+                                ? `✏️ Editing Core Team Admin: ${editingOperatorEmail}`
+                                : "➕ Create New Core Team Admin Account"}
                             </h4>
                             <p className="text-[11px] text-slate-500 mt-0.5">
                               {editingOperatorEmail
-                                ? "Update the modules, write capability, or reset the password for this Admin."
-                                : "Provision a new Admin user with restricted access to only the sections you select below."}
+                                ? "Update this member's Core Team role, allowed modules, write permission, or reset their password."
+                                : "Create an admin login for a Core Team member and assign their exact role and allowed modules."}
                             </p>
                           </div>
                           {editingOperatorEmail && (
@@ -3192,6 +3600,8 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                               onClick={() => {
                                 setEditingOperatorEmail(null);
                                 setNewAdminName("");
+                                setNewAdminTeamRole("");
+                                setNewAdminAccessRole("Admin");
                                 setNewAdminEmail("");
                                 setNewAdminPassword("");
                                 setNewAdminCanWrite(true);
@@ -3209,17 +3619,47 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                             <div>
                               <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-600 mb-1">
-                                Full Name / Title
+                                Full Name *
                               </label>
                               <input
                                 type="text"
+                                required
                                 value={newAdminName}
                                 onChange={(e) => setNewAdminName(e.target.value)}
-                                placeholder="e.g. Grace Okafor (Events Lead)"
+                                placeholder="e.g. Godwin"
                                 className="w-full px-3 py-2 border border-slate-200 focus:border-[#103D2E] rounded-xl text-xs outline-none bg-white"
                               />
                             </div>
 
+                            <div>
+                              <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-600 mb-1">
+                                Core Team Role / Position *
+                              </label>
+                              <input
+                                type="text"
+                                list="rma-core-team-roles"
+                                required
+                                value={newAdminTeamRole}
+                                onChange={(e) => setNewAdminTeamRole(e.target.value)}
+                                placeholder="e.g. Manager (Admin), G3 Lead"
+                                className="w-full px-3 py-2 border border-slate-200 focus:border-[#103D2E] rounded-xl text-xs outline-none bg-white"
+                              />
+                              <datalist id="rma-core-team-roles">
+                                <option value="Founder & Executive Director" />
+                                <option value="Manager (Admin)" />
+                                <option value="Content Team Lead & Project Coordinator" />
+                                <option value="Tech & Media Lead" />
+                                <option value="G3 Summit Coordinator" />
+                                <option value="CII Program Coordinator" />
+                                <option value="Events & Programs Lead" />
+                                <option value="Finance & Payments Officer" />
+                                <option value="Community & Volunteer Coordinator" />
+                                <option value="Communications & Support Lead" />
+                              </datalist>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                             <div>
                               <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-600 mb-1">
                                 Admin Login Email *
@@ -3228,39 +3668,73 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                                 type="email"
                                 value={newAdminEmail}
                                 onChange={(e) => setNewAdminEmail(e.target.value)}
-                                placeholder="admin.member@rightminds.org"
+                                placeholder="member@gmail.com"
                                 required
                                 disabled={!!editingOperatorEmail}
                                 className="w-full px-3 py-2 border border-slate-200 focus:border-[#103D2E] rounded-xl text-xs outline-none bg-white font-mono disabled:bg-slate-100 disabled:text-slate-500"
                               />
+                            </div>
+
+                            <div>
+                              <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-600 mb-1">
+                                {editingOperatorEmail ? "Reset Password (optional)" : "Initial Login Password *"}
+                              </label>
+                              <div className="flex gap-1.5">
+                                <div className="relative flex-1">
+                                  <input
+                                    type={showNewAdminPassword ? "text" : "password"}
+                                    value={newAdminPassword}
+                                    onChange={(e) => setNewAdminPassword(e.target.value)}
+                                    placeholder={editingOperatorEmail ? "Leave blank to keep existing" : "Min 6 characters"}
+                                    required={!editingOperatorEmail}
+                                    className="w-full px-3 py-2 pr-12 border border-slate-200 focus:border-[#103D2E] rounded-xl text-xs outline-none bg-white font-mono"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowNewAdminPassword((v) => !v)}
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                                  >
+                                    {showNewAdminPassword ? "HIDE" : "SHOW"}
+                                  </button>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#";
+                                    let gen = "RMA-";
+                                    for (let i = 0; i < 8; i++) {
+                                      gen += chars.charAt(Math.floor(Math.random() * chars.length));
+                                    }
+                                    setNewAdminPassword(gen);
+                                    setShowNewAdminPassword(true);
+                                  }}
+                                  className="px-2.5 py-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-[10px] font-bold text-slate-700 cursor-pointer shrink-0"
+                                  title="Generate strong initial password"
+                                >
+                                  Generate
+                                </button>
+                              </div>
                             </div>
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                             <div>
                               <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-600 mb-1">
-                                {editingOperatorEmail ? "New Password (optional)" : "Login Password *"}
+                                Access Tier
                               </label>
-                              <div className="relative">
-                                <input
-                                  type={showNewAdminPassword ? "text" : "password"}
-                                  value={newAdminPassword}
-                                  onChange={(e) => setNewAdminPassword(e.target.value)}
-                                  placeholder={editingOperatorEmail ? "Leave blank to keep existing" : "Set password (min 6 chars)"}
-                                  required={!editingOperatorEmail}
-                                  className="w-full px-3 py-2 pr-14 border border-slate-200 focus:border-[#103D2E] rounded-xl text-xs outline-none bg-white font-mono"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setShowNewAdminPassword((v) => !v)}
-                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
-                                >
-                                  {showNewAdminPassword ? "HIDE" : "SHOW"}
-                                </button>
-                              </div>
-                              <p className="text-[10px] text-emerald-700 font-semibold mt-1">
-                                📧 Login details (Portal URL, Email &amp; Password) will be emailed automatically to this admin.
-                              </p>
+                              <select
+                                value={newAdminCanWrite ? newAdminAccessRole : "Viewer (Read Only)"}
+                                onChange={(e) => {
+                                  const val = e.target.value as "Admin" | "Editor" | "Viewer (Read Only)";
+                                  setNewAdminAccessRole(val);
+                                  setNewAdminCanWrite(val !== "Viewer (Read Only)");
+                                }}
+                                className="w-full px-3 py-2 border border-slate-200 focus:border-[#103D2E] rounded-xl text-xs outline-none bg-white font-semibold text-slate-800"
+                              >
+                                <option value="Admin">Core Admin (Full Module Control)</option>
+                                <option value="Editor">Core Editor (Content &amp; Ops)</option>
+                                <option value="Viewer (Read Only)">Read-Only Auditor (View Only)</option>
+                              </select>
                             </div>
 
                             <div>
@@ -3270,7 +3744,10 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                               <div className="grid grid-cols-2 gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => setNewAdminCanWrite(true)}
+                                  onClick={() => {
+                                    setNewAdminCanWrite(true);
+                                    if (newAdminAccessRole === "Viewer (Read Only)") setNewAdminAccessRole("Admin");
+                                  }}
                                   className={`py-2 px-2.5 rounded-xl border text-[11px] font-bold transition cursor-pointer ${
                                     newAdminCanWrite
                                       ? "bg-[#103D2E] text-amber-300 border-[#103D2E]"
@@ -3281,7 +3758,10 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setNewAdminCanWrite(false)}
+                                  onClick={() => {
+                                    setNewAdminCanWrite(false);
+                                    setNewAdminAccessRole("Viewer (Read Only)");
+                                  }}
                                   className={`py-2 px-2.5 rounded-xl border text-[11px] font-bold transition cursor-pointer ${
                                     !newAdminCanWrite
                                       ? "bg-amber-600 text-white border-amber-600"
@@ -3298,7 +3778,7 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                           <div className="pt-1">
                             <div className="flex items-center justify-between mb-1.5">
                               <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600">
-                                Quick Access Templates (1-Click Presets)
+                                Core Team Role Templates (1-Click Presets)
                               </label>
                               <div className="flex items-center gap-2">
                                 <button
@@ -3330,6 +3810,10 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                                   onClick={() => {
                                     setNewAdminAllowedTabs([...preset.tabs]);
                                     setNewAdminCanWrite(preset.canWrite);
+                                    setNewAdminAccessRole(preset.canWrite ? "Admin" : "Viewer (Read Only)");
+                                    if (!newAdminTeamRole.trim()) {
+                                      setNewAdminTeamRole(preset.label.replace(/^Core Team:\s*/i, ""));
+                                    }
                                   }}
                                   className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-[10px] font-bold text-slate-700 transition cursor-pointer"
                                   title={preset.description}
@@ -3464,6 +3948,11 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                                         <p className="text-xs font-black text-slate-900 truncate">
                                           {op.fullName || op.email.split("@")[0]}
                                         </p>
+                                        {op.teamRole && (
+                                          <p className="text-[10px] font-extrabold text-amber-700 uppercase tracking-wide truncate mt-0.5">
+                                            {op.teamRole}
+                                          </p>
+                                        )}
                                         <p className="text-[11px] font-mono text-[#103D2E] font-bold break-all">
                                           {op.email}
                                         </p>
@@ -3496,6 +3985,14 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                                         onClick={() => {
                                           setEditingOperatorEmail(op.email);
                                           setNewAdminName(op.fullName || "");
+                                          setNewAdminTeamRole(op.teamRole || "");
+                                          setNewAdminAccessRole(
+                                            op.role === "Editor"
+                                              ? "Editor"
+                                              : op.role === "Viewer (Read Only)"
+                                              ? "Viewer (Read Only)"
+                                              : "Admin"
+                                          );
                                           setNewAdminEmail(op.email);
                                           setNewAdminPassword("");
                                           setNewAdminCanWrite(op.canWrite !== false);
@@ -3508,7 +4005,7 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                                         }}
                                         className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#103D2E] text-[10px] font-black uppercase tracking-wider transition cursor-pointer"
                                       >
-                                        ⚙️ Configure Access
+                                        ⚙️ Configure Role &amp; Access
                                       </button>
 
                                       <div className="flex items-center gap-1.5">
@@ -3519,7 +4016,8 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                                             await saveAdminOperator({
                                               email: op.email,
                                               fullName: op.fullName,
-                                              role: "Admin",
+                                              teamRole: op.teamRole,
+                                              role: op.role === "Editor" ? "Editor" : op.role === "Viewer (Read Only)" ? "Viewer (Read Only)" : "Admin",
                                               allowedTabs: op.allowedTabs || DEFAULT_LIMITED_ADMIN_TABS,
                                               canWrite: op.canWrite !== false,
                                               status: nextStatus,
@@ -4354,11 +4852,6 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
 
           </AnimatePresence>
 
-          {/* Floating diagnostic visual logs terminal at bottom */}
-          {showTerminalConsole && (
-            <AdminTerminal onAddLog={addTerminalLog} />
-          )}
-
           {/* Single custom Drawer for detail candidate editing  */}
           <AdminCandidateDrawer 
             registration={selectedMemberProfile}
@@ -4523,6 +5016,68 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
           }).catch(() => null);
         }}
       />
+
+      <AdminG3BroadcastModal
+        isOpen={isG3BroadcastModalOpen}
+        onClose={() => setIsG3BroadcastModalOpen(false)}
+        g3Registrations={registrations.filter(
+          (reg) =>
+            reg.programType?.toLowerCase() === "g3" ||
+            reg.profileType?.toLowerCase() === "g3" ||
+            (reg.programName || "").toLowerCase().includes("g3") ||
+            (reg.registrationId || "").toUpperCase().startsWith("G3")
+        )}
+        meetConfig={g3MeetConfig}
+        initialTemplate={g3BroadcastTemplate}
+        onBroadcastComplete={(sentCount, failedCount, subjectLine) => {
+          showFeedback(
+            failedCount === 0
+              ? `G3 broadcast sent to ${sentCount} participant${sentCount === 1 ? "" : "s"}.`
+              : `G3 broadcast completed: ${sentCount} sent, ${failedCount} failed.`,
+            failedCount > 0 && sentCount === 0 ? "error" : "success"
+          );
+          addTerminalLog(
+            `📣 [G3 BROADCAST] Sent "${subjectLine}" to ${sentCount} G3 Summit participants (${failedCount} failed).`
+          );
+          saveAuditLog({
+            adminEmail: currentAdminUser?.username || "Admin",
+            action: "G3 Bulk Broadcast Sent",
+            details: `Subject: "${subjectLine}" • Sent: ${sentCount}, Failed: ${failedCount}`
+          }).catch(() => null);
+        }}
+      />
+
+      {idleWarningSeconds !== null && (
+        <div className="fixed bottom-5 right-5 z-[60] max-w-sm bg-[#0F2942] text-white border border-amber-400/40 rounded-2xl shadow-2xl p-4 flex items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-left">
+            <Lock size={16} className="text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-xs font-black uppercase tracking-wider text-amber-300">
+                Auto-Locking in {idleWarningSeconds}s
+              </p>
+              <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                Backend locks automatically after 2 minutes of inactivity.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const now = Date.now();
+              lastActivityRef.current = now;
+              try {
+                localStorage.setItem(ADMIN_LAST_ACTIVITY_KEY, String(now));
+              } catch {
+                // Ignore storage errors
+              }
+              setIdleWarningSeconds(null);
+            }}
+            className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black uppercase tracking-wider rounded-lg cursor-pointer shrink-0 transition-colors"
+          >
+            Stay Active
+          </button>
+        </div>
+      )}
 
     </div>
   );

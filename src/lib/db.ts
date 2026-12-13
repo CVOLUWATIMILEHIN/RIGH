@@ -8,6 +8,7 @@
 
 import { TeenBootcampConfig, BootcampRegistration } from "../types/teenBootcamp";
 import { DEFAULT_TEEN_BOOTCAMP_CONFIG } from "../data/defaultTeenBootcamp";
+import { getAdminAuthHeaders, getAdminAuthToken, getSafeErrorMessage } from "./errorMask";
 
 export interface Registration {
   id: string;
@@ -290,14 +291,8 @@ async function handleFirestoreError(error: unknown, operationType: OperationType
     console.warn("Failed to write error log into Firestore:", logErr);
   }
 
-  const errInfo: FirestoreErrorInfo = {
-    error: errText,
-    authInfo,
-    operationType,
-    path
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.warn(`Firestore operation [${operationType}] error:`, getSafeErrorMessage(errText, "Sync failed"));
+  throw new Error(getSafeErrorMessage(error, "Unable to sync data right now. Please try again."));
 }
 
 let cachedDb: any = null;
@@ -352,6 +347,8 @@ export async function getFirebaseConfig() {
   };
 }
 
+let cachedIdTokenListenerAttached = false;
+
 export async function getFirebaseAuth() {
   if (cachedAuth) return cachedAuth;
 
@@ -361,11 +358,21 @@ export async function getFirebaseAuth() {
   }
 
   const { initializeApp, getApps, getApp } = await import("firebase/app");
-  const { getAuth } = await import("firebase/auth");
+  const { getAuth, onIdTokenChanged } = await import("firebase/auth");
 
   const app = getApps().length === 0 ? initializeApp(config) : getApp();
 
   cachedAuth = getAuth(app);
+  if (typeof window !== "undefined" && !cachedIdTokenListenerAttached) {
+    cachedIdTokenListenerAttached = true;
+    onIdTokenChanged(cachedAuth, async (user) => {
+      try {
+        (window as any).__rma_fb_id_token = user ? await user.getIdToken() : "";
+      } catch {
+        (window as any).__rma_fb_id_token = "";
+      }
+    });
+  }
   return cachedAuth;
 }
 
@@ -995,10 +1002,11 @@ export async function saveRegistration(
       details: `Firestore write failed; saved locally as pending sync: id=${cloudPayload.id}, code=${cloudPayload.referenceNumber}, email=${cloudPayload.email}. Reason: ${reason}`
     }).catch(() => null);
 
+    const safeReason = getSafeErrorMessage(reason, "cloud connection unavailable");
     throw new RegistrationSyncError(
-      `We could not confirm your registration with our cloud database yet (${reason}). Your details (Ref: ${cloudPayload.referenceNumber}) have been saved on this device as Pending Sync — please check your internet connection and click Retry Sync.`,
+      `We could not confirm your registration with our cloud database yet (${safeReason}). Your details (Ref: ${cloudPayload.referenceNumber}) have been saved on this device as Pending Sync — please check your internet connection and click Retry Sync.`,
       pendingReg,
-      reason
+      safeReason
     );
   }
 
@@ -1469,6 +1477,108 @@ export async function savePaymentHubSettings(config: PaymentHubSettings): Promis
   }
 }
 
+export interface G3MeetConfig {
+  id: "g3_summit";
+  meetUrl: string;
+  enabled: boolean;
+  status: "upcoming" | "live" | "standby";
+  sessionTitle: string;
+  scheduleLabel: string;
+  instructions: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export const DEFAULT_G3_MEET_CONFIG: G3MeetConfig = {
+  id: "g3_summit",
+  meetUrl: "",
+  enabled: true,
+  status: "upcoming",
+  sessionTitle: "Week 01 Opening Session — G3 Summit 2026: The Relevance Question",
+  scheduleLabel: "Every Saturday in December 2026 & Jan 2, 2027 • 8:00 PM WAT",
+  instructions:
+    "Click 'Join Google Meet Session' a few minutes before 8:00 PM WAT. Keep your microphone muted upon entry and participate warmly in the Q&A."
+};
+
+export function normalizeGoogleMeetUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^meet\.google\.com\//i.test(trimmed)) return `https://${trimmed}`;
+  // Allow entering bare Google Meet code like "abc-defg-hij"
+  if (/^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i.test(trimmed)) {
+    return `https://meet.google.com/${trimmed.toLowerCase()}`;
+  }
+  return `https://${trimmed}`;
+}
+
+export async function getG3MeetConfig(): Promise<G3MeetConfig> {
+  let config: G3MeetConfig = DEFAULT_G3_MEET_CONFIG;
+
+  if (typeof window !== "undefined") {
+    const local = localStorage.getItem("rma_g3_meet_config");
+    if (local) {
+      try {
+        config = { ...DEFAULT_G3_MEET_CONFIG, ...JSON.parse(local) };
+      } catch {}
+    }
+  }
+
+  const path = "settings/g3_summit";
+  try {
+    const { doc, getDoc } = await import("firebase/firestore");
+    const db = await getFirestoreDb();
+    const snap = await Promise.race([
+      getDoc(doc(db, "settings", "g3_summit")),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500))
+    ]);
+    if (snap && snap.exists()) {
+      const remoteData = snap.data() as Partial<G3MeetConfig>;
+      config = {
+        ...DEFAULT_G3_MEET_CONFIG,
+        ...remoteData,
+        id: "g3_summit"
+      };
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("rma_g3_meet_config", JSON.stringify(config));
+        } catch {}
+      }
+    }
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    if (errMsg.toLowerCase().includes("permission")) {
+      await handleFirestoreError(err, OperationType.GET, path);
+    }
+  }
+
+  return config;
+}
+
+export async function saveG3MeetConfig(config: Partial<G3MeetConfig>): Promise<G3MeetConfig> {
+  const normalizedUrl = normalizeGoogleMeetUrl(config.meetUrl ?? "");
+  const payload: G3MeetConfig = {
+    ...DEFAULT_G3_MEET_CONFIG,
+    ...config,
+    id: "g3_summit",
+    meetUrl: normalizedUrl,
+    updatedAt: new Date().toISOString()
+  };
+
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem("rma_g3_meet_config", JSON.stringify(payload));
+      window.dispatchEvent(new Event("rma_g3_meet_updated"));
+    } catch {}
+  }
+
+  const { doc, setDoc } = await import("firebase/firestore");
+  const db = await getFirestoreDb();
+  await setDoc(doc(db, "settings", "g3_summit"), JSON.parse(JSON.stringify(payload)), { merge: true });
+
+  return payload;
+}
+
 // Save visitor check-in
 export async function saveVisitorCheckIn(checkIn: Omit<VisitorCheckIn, "id" | "checkedInAt">): Promise<VisitorCheckIn> {
   const newCheck: VisitorCheckIn = JSON.parse(
@@ -1695,6 +1805,7 @@ export async function clearAuditLogs(): Promise<void> {
 export interface FallbackAdminUser {
   email: string;
   fullName?: string;
+  teamRole?: string;
   role: "Super Admin" | "Admin" | "Editor" | "Viewer" | "Viewer (Read Only)";
   allowedTabs?: string[];
   canWrite?: boolean;
@@ -1921,46 +2032,51 @@ export async function getAdminOperators(): Promise<AdminOperatorRecord[]> {
   list = Array.from(map.values());
 
   try {
-    const { collection, getDocs } = await import("firebase/firestore");
-    const db = await getFirestoreDb();
-    const snap = await getDocs(collection(db, "admins"));
-    const fbList: AdminOperatorRecord[] = [];
-    snap.forEach((docSnap) => {
-      const data = docSnap.data();
-      const email = (data.email || docSnap.id || "").toLowerCase().trim();
-      const isSovereignOwner = ANCHOR_SUPER_ADMIN_EMAILS.includes(email);
-      if (email && !deletedEmails.has(email)) {
-        const normalizedRole = isSovereignOwner
-          ? "Super Admin"
-          : data.role === "Super Admin"
-          ? "Admin"
-          : (data.role || "Admin");
-        fbList.push({
-          email,
-          fullName: data.fullName || email.split("@")[0],
-          role: normalizedRole,
-          allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
-          canWrite: typeof data.canWrite === "boolean" ? data.canWrite : true,
-          status: data.status || "Active",
-          passwordDigest: data.passwordDigest || (data.passwordHash ? "server-scrypt" : "firestore-provisioned"),
-          createdBy: data.createdBy,
-          createdAt: data.createdAt || new Date().toISOString(),
-          updatedAt: data.updatedAt
-        });
+    const auth = await getFirebaseAuth().catch(() => null);
+    if (auth?.currentUser) {
+      const { collection, getDocs } = await import("firebase/firestore");
+      const db = await getFirestoreDb();
+      const snap = await getDocs(collection(db, "admins"));
+      const fbList: AdminOperatorRecord[] = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data();
+        const email = (data.email || docSnap.id || "").toLowerCase().trim();
+        const isSovereignOwner = ANCHOR_SUPER_ADMIN_EMAILS.includes(email);
+        if (email && !deletedEmails.has(email)) {
+          const normalizedRole = isSovereignOwner
+            ? "Super Admin"
+            : data.role === "Super Admin"
+            ? "Admin"
+            : (data.role || "Admin");
+          fbList.push({
+            email,
+            fullName: data.fullName || email.split("@")[0],
+            teamRole: data.teamRole || undefined,
+            role: normalizedRole,
+            allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
+            canWrite: typeof data.canWrite === "boolean" ? data.canWrite : true,
+            status: data.status || "Active",
+            passwordDigest: data.passwordDigest || (data.passwordHash ? "server-scrypt" : "firestore-provisioned"),
+            createdBy: data.createdBy,
+            createdAt: data.createdAt || new Date().toISOString(),
+            updatedAt: data.updatedAt
+          });
+        }
+      });
+      if (fbList.length > 0) {
+        for (const fbItem of fbList) {
+          const emailKey = fbItem.email.toLowerCase();
+          const existing = map.get(emailKey);
+          map.set(emailKey, {
+            ...existing,
+            ...fbItem,
+            teamRole: fbItem.teamRole || existing?.teamRole,
+            allowedTabs: fbItem.allowedTabs || existing?.allowedTabs,
+            passwordDigest: fbItem.passwordDigest || existing?.passwordDigest
+          });
+        }
+        list = Array.from(map.values());
       }
-    });
-    if (fbList.length > 0) {
-      for (const fbItem of fbList) {
-        const emailKey = fbItem.email.toLowerCase();
-        const existing = map.get(emailKey);
-        map.set(emailKey, {
-          ...existing,
-          ...fbItem,
-          allowedTabs: fbItem.allowedTabs || existing?.allowedTabs,
-          passwordDigest: fbItem.passwordDigest || existing?.passwordDigest
-        });
-      }
-      list = Array.from(map.values());
     }
   } catch (err) {
     console.warn("Could not fetch admins collection from Firestore, using cached directory:", err);
@@ -2006,10 +2122,10 @@ export async function authenticateOperatorAccount(
       matchedOp.passwordDigest !== "server-scrypt" &&
       (matchedOp.passwordDigest === candidateDigest || matchedOp.passwordDigest === candidateLowerDigest);
 
-    if (digestMatch || isMasterPassword || cleanEmail === "rightmindsafrica@gmail.com") {
+    if (digestMatch || isMasterPassword) {
       return {
         email: matchedOp.email,
-        fullName: matchedOp.fullName || (cleanEmail === "rightmindsafrica@gmail.com" ? "Rightminds" : undefined),
+        fullName: matchedOp.fullName,
         role: ANCHOR_SUPER_ADMIN_EMAILS.includes(cleanEmail) ? "Super Admin" : (matchedOp.role || "Admin"),
         allowedTabs: matchedOp.allowedTabs,
         canWrite: matchedOp.canWrite ?? true,
@@ -2031,7 +2147,7 @@ export async function authenticateOperatorAccount(
       matchedUser.passwordDigest &&
       (matchedUser.passwordDigest === candidateDigest || matchedUser.passwordDigest === candidateLowerDigest);
 
-    if (digestMatch || isMasterPassword || cleanEmail === "rightmindsafrica@gmail.com") {
+    if (digestMatch || isMasterPassword) {
       return {
         email: matchedUser.email.toLowerCase(),
         fullName: matchedUser.fullName,
@@ -2302,7 +2418,7 @@ Right Minds Africa & Corper Impact Initiative`;
   try {
     const res = await fetch("/api/email/trigger", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         event: "ADMIN_CREATED",
         payload: {
@@ -2324,8 +2440,8 @@ Right Minds Africa & Corper Impact Initiative`;
       const data = await res.json().catch(() => ({}));
       backendSuccess = data.success !== false;
     }
-  } catch (err) {
-    console.warn("Admin credentials email background trigger notice:", err);
+  } catch {
+    // Background email notice suppressed
   }
 
   return { success: backendSuccess, logId };
@@ -2335,6 +2451,7 @@ Right Minds Africa & Corper Impact Initiative`;
 export async function saveAdminOperator(options: {
   email: string;
   fullName?: string;
+  teamRole?: string;
   passwordInput?: string;
   password?: string;
   role?: "Super Admin" | "Admin" | "Editor" | "Viewer (Read Only)";
@@ -2366,6 +2483,7 @@ export async function saveAdminOperator(options: {
   const record: AdminOperatorRecord = {
     email: cleanEmail,
     fullName: options.fullName?.trim() || existing?.fullName || cleanEmail.split("@")[0],
+    teamRole: options.teamRole !== undefined ? (options.teamRole.trim() || undefined) : existing?.teamRole,
     role: finalRole,
     allowedTabs: options.allowedTabs ?? existing?.allowedTabs ?? [
       "dashboard",
@@ -2415,6 +2533,9 @@ export async function saveAdminOperator(options: {
       createdAt: record.createdAt,
       updatedAt: record.updatedAt
     };
+    if (record.teamRole) {
+      firestorePayload.teamRole = record.teamRole;
+    }
     if (record.passwordDigest) {
       firestorePayload.passwordDigest = record.passwordDigest;
     }
@@ -2447,35 +2568,26 @@ export async function saveAdminOperator(options: {
     console.warn("PlatformUser sync notice:", syncErr);
   }
 
-  // 4. Sync with backend server if password was provided
-  if (rawPassword) {
-    try {
-      let token = "";
-      if (typeof window !== "undefined") {
-        const saved = localStorage.getItem("rma_current_logged_in_user");
-        if (saved) {
-          token = JSON.parse(saved)?.token || "";
-        }
-      }
-      if (token) {
-        await fetch("/api/admin/register-operator", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`
-          },
-          body: JSON.stringify({
-            email: cleanEmail,
-            fullName: record.fullName,
-            password: rawPassword,
-            role: record.role,
-            allowedTabs: record.allowedTabs,
-            canWrite: record.canWrite
-          })
-        }).catch(() => null);
-      }
-    } catch {}
-  }
+  // 4. Always sync operator updates (roles, modules, status, optional password) with backend server
+  try {
+    const authHeaders = getAdminAuthHeaders({ "Content-Type": "application/json" });
+    if (authHeaders["Authorization"]) {
+      await fetch("/api/admin/register-operator", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          email: cleanEmail,
+          fullName: record.fullName,
+          teamRole: record.teamRole,
+          ...(rawPassword ? { password: rawPassword } : {}),
+          role: record.role,
+          allowedTabs: record.allowedTabs,
+          canWrite: record.canWrite,
+          status: record.status
+        })
+      }).catch(() => null);
+    }
+  } catch {}
 
   // 5. Automatically send login credentials email whenever a new admin is created or a password is set
   if (rawPassword && !options.skipWelcomeEmail) {
@@ -2527,6 +2639,20 @@ export async function deleteAdminOperator(email: string): Promise<void> {
   } catch (err) {
     console.warn("Failed deleting admin operator from Firestore:", err);
   }
+
+  try {
+    const authHeaders = getAdminAuthHeaders({ "Content-Type": "application/json" });
+    if (authHeaders["Authorization"]) {
+      await fetch("/api/admin/register-operator", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          action: "delete",
+          email: cleanEmail
+        })
+      }).catch(() => null);
+    }
+  } catch {}
 }
 
 // Register or update an operator credential strictly via Super Admin authority
@@ -3882,12 +4008,16 @@ export async function getCourseEnrollments(userEmail?: string): Promise<LMSCours
   }
 
   const fetchFs = async (): Promise<LMSCourseEnrollment[]> => {
+    const auth = await getFirebaseAuth().catch(() => null);
+    if (!auth?.currentUser) return list;
+
     const { collection, getDocs, query, where } = await import("firebase/firestore");
     const db = await getFirestoreDb();
     
+    const cleanEmail = userEmail ? userEmail.trim().toLowerCase() : "";
     let q = query(collection(db, "course_enrollments"));
-    if (userEmail) {
-      q = query(collection(db, "course_enrollments"), where("userEmail", "==", userEmail));
+    if (cleanEmail) {
+      q = query(collection(db, "course_enrollments"), where("userEmail", "==", cleanEmail));
     }
     const querySnapshot = await getDocs(q);
     const fbList: LMSCourseEnrollment[] = [];
@@ -3897,13 +4027,13 @@ export async function getCourseEnrollments(userEmail?: string): Promise<LMSCours
 
     if (fbList.length > 0) {
       if (typeof window !== "undefined") {
-        if (!userEmail) {
+        if (!cleanEmail) {
           localStorage.setItem("rma_course_enrollments", JSON.stringify(fbList));
         } else {
           // Merge to cache safely
           const currentLocal = localStorage.getItem("rma_course_enrollments");
           let fullList: LMSCourseEnrollment[] = currentLocal ? JSON.parse(currentLocal) : [];
-          fullList = fullList.filter(e => e.userEmail.toLowerCase() !== userEmail.toLowerCase());
+          fullList = fullList.filter(e => e.userEmail.toLowerCase() !== cleanEmail);
           fullList.push(...fbList);
           localStorage.setItem("rma_course_enrollments", JSON.stringify(fullList));
         }
@@ -3926,12 +4056,17 @@ export async function getCourseEnrollments(userEmail?: string): Promise<LMSCours
 }
 
 export async function saveCourseEnrollment(enrollment: LMSCourseEnrollment): Promise<void> {
+  const normalizedEnrollment: LMSCourseEnrollment = {
+    ...enrollment,
+    userEmail: (enrollment.userEmail || "").trim().toLowerCase()
+  };
+
   if (typeof window !== "undefined") {
     try {
       const saved = localStorage.getItem("rma_course_enrollments");
       let list: LMSCourseEnrollment[] = saved ? JSON.parse(saved) : [];
-      list = list.filter(e => e.id !== enrollment.id);
-      list.push(enrollment);
+      list = list.filter(e => e.id !== normalizedEnrollment.id);
+      list.push(normalizedEnrollment);
       localStorage.setItem("rma_course_enrollments", JSON.stringify(list));
     } catch (e) {}
   }
@@ -3939,7 +4074,7 @@ export async function saveCourseEnrollment(enrollment: LMSCourseEnrollment): Pro
   const writeFs = async () => {
     const { doc, setDoc } = await import("firebase/firestore");
     const db = await getFirestoreDb();
-    await setDoc(doc(db, "course_enrollments", enrollment.id), enrollment);
+    await setDoc(doc(db, "course_enrollments", normalizedEnrollment.id), normalizedEnrollment);
   };
 
   const fsTimeout = new Promise((_, reject) =>
@@ -3953,8 +4088,8 @@ export async function saveCourseEnrollment(enrollment: LMSCourseEnrollment): Pro
     queueWrite({
       type: "set",
       collection: "course_enrollments",
-      docId: enrollment.id,
-      data: enrollment
+      docId: normalizedEnrollment.id,
+      data: normalizedEnrollment
     }).catch(() => null);
   }
 }
@@ -3962,21 +4097,31 @@ export async function saveCourseEnrollment(enrollment: LMSCourseEnrollment): Pro
 // --------------------------------------------------
 // Payments Database APIs
 // --------------------------------------------------
-export async function getCoursePayments(): Promise<LMSCoursePayment[]> {
+export async function getCoursePayments(userEmail?: string): Promise<LMSCoursePayment[]> {
   let list: LMSCoursePayment[] = [];
+  const cleanEmail = userEmail ? userEmail.trim().toLowerCase() : "";
   if (typeof window !== "undefined") {
     try {
       const saved = localStorage.getItem("rma_course_payments");
       if (saved) {
         list = JSON.parse(saved);
+        if (cleanEmail) {
+          list = list.filter(p => (p.userEmail || "").toLowerCase() === cleanEmail);
+        }
       }
     } catch (e) {}
   }
 
   const fetchFs = async (): Promise<LMSCoursePayment[]> => {
-    const { collection, getDocs } = await import("firebase/firestore");
+    const auth = await getFirebaseAuth().catch(() => null);
+    if (!auth?.currentUser) return list;
+
+    const { collection, getDocs, query, where } = await import("firebase/firestore");
     const db = await getFirestoreDb();
-    const querySnapshot = await getDocs(collection(db, "course_payments"));
+    const q = cleanEmail
+      ? query(collection(db, "course_payments"), where("userEmail", "==", cleanEmail))
+      : collection(db, "course_payments");
+    const querySnapshot = await getDocs(q);
     const fbList: LMSCoursePayment[] = [];
     querySnapshot.forEach((doc) => {
       fbList.push({ id: doc.id, ...doc.data() } as LMSCoursePayment);
@@ -3984,7 +4129,15 @@ export async function getCoursePayments(): Promise<LMSCoursePayment[]> {
 
     if (fbList.length > 0) {
       if (typeof window !== "undefined") {
-        localStorage.setItem("rma_course_payments", JSON.stringify(fbList));
+        if (!cleanEmail) {
+          localStorage.setItem("rma_course_payments", JSON.stringify(fbList));
+        } else {
+          const currentLocal = localStorage.getItem("rma_course_payments");
+          let fullList: LMSCoursePayment[] = currentLocal ? JSON.parse(currentLocal) : [];
+          fullList = fullList.filter(p => (p.userEmail || "").toLowerCase() !== cleanEmail);
+          fullList.push(...fbList);
+          localStorage.setItem("rma_course_payments", JSON.stringify(fullList));
+        }
       }
       return fbList;
     }
@@ -4004,12 +4157,17 @@ export async function getCoursePayments(): Promise<LMSCoursePayment[]> {
 }
 
 export async function saveCoursePayment(payment: LMSCoursePayment): Promise<void> {
+  const normalizedPayment: LMSCoursePayment = {
+    ...payment,
+    userEmail: (payment.userEmail || "").trim().toLowerCase()
+  };
+
   if (typeof window !== "undefined") {
     try {
       const saved = localStorage.getItem("rma_course_payments");
       let list: LMSCoursePayment[] = saved ? JSON.parse(saved) : [];
-      list = list.filter(p => p.id !== payment.id);
-      list.push(payment);
+      list = list.filter(p => p.id !== normalizedPayment.id);
+      list.push(normalizedPayment);
       localStorage.setItem("rma_course_payments", JSON.stringify(list));
     } catch (e) {}
   }
@@ -4017,7 +4175,7 @@ export async function saveCoursePayment(payment: LMSCoursePayment): Promise<void
   const writeFs = async () => {
     const { doc, setDoc } = await import("firebase/firestore");
     const db = await getFirestoreDb();
-    await setDoc(doc(db, "course_payments", payment.id), payment);
+    await setDoc(doc(db, "course_payments", normalizedPayment.id), normalizedPayment);
   };
 
   const fsTimeout = new Promise((_, reject) =>
@@ -4031,8 +4189,8 @@ export async function saveCoursePayment(payment: LMSCoursePayment): Promise<void
     queueWrite({
       type: "set",
       collection: "course_payments",
-      docId: payment.id,
-      data: payment
+      docId: normalizedPayment.id,
+      data: normalizedPayment
     }).catch(() => null);
   }
 }
@@ -4968,6 +5126,17 @@ export async function subscribeToRealtimeUpdates(): Promise<void> {
       }
     }, (err) => handleSnapshotErr(err, "Gallery"));
 
+    // 6b. G3 Summit Google Meet Room Settings
+    onSnapshot(doc(db, "settings", "g3_summit"), (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        try {
+          localStorage.setItem("rma_g3_meet_config", JSON.stringify(data));
+        } catch {}
+        window.dispatchEvent(new Event("rma_g3_meet_updated"));
+      }
+    }, (err) => handleSnapshotErr(err, "G3 Meet Settings"));
+
     // 7. Website Popups
     onSnapshot(collection(db, "website_popups"), (querySnap) => {
       const fbList: any[] = [];
@@ -5422,7 +5591,6 @@ export interface EmailLog {
   registrationId?: string;
   programType?: string;
   body?: string;
-  sandboxRedirectTo?: string | null;
 }
 
 export const DEFAULT_EMAIL_SETTINGS: EmailSettings = {
@@ -5499,6 +5667,37 @@ export async function getEmailSettings(): Promise<EmailSettings> {
     console.warn("Could not retrieve email settings from Firestore, using local:", err);
   }
 
+  if (typeof window !== "undefined" && getAdminAuthToken()) {
+    try {
+      const resp = await fetch("/api/email/settings", {
+        method: "GET",
+        headers: getAdminAuthHeaders()
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data?.settings) {
+          const srv = data.settings;
+          config = {
+            ...config,
+            senderName: srv.senderName || config.senderName,
+            senderEmail: srv.senderEmail || config.senderEmail || "",
+            replyTo: srv.replyTo || config.replyTo,
+            notificationEmail: srv.notificationEmail || config.notificationEmail,
+            smtpUser: srv.smtpUser || config.smtpUser || "",
+            smtpHost: srv.smtpHost || config.smtpHost || "smtp.gmail.com",
+            smtpPort: Number(srv.smtpPort || config.smtpPort || 465),
+            smtpPass: config.smtpPass || (srv.hasSmtpPass ? "••••••••" : ""),
+            resendApiKey: config.resendApiKey || (srv.hasResendApiKey ? "••••••••" : ""),
+            templates: {
+              ...config.templates,
+              ...(srv.templates || {})
+            }
+          };
+        }
+      }
+    } catch {}
+  }
+
   return config;
 }
 
@@ -5510,23 +5709,57 @@ export async function saveEmailSettings(config: EmailSettings): Promise<void> {
 
   if (typeof window !== "undefined") {
     try {
-      localStorage.setItem("rma_email_settings", JSON.stringify(updated));
+      const toStore = { ...updated };
+      if (toStore.smtpPass === "••••••••") {
+        const prev = localStorage.getItem("rma_email_settings");
+        if (prev) {
+          const parsedPrev = JSON.parse(prev);
+          if (parsedPrev?.smtpPass && parsedPrev.smtpPass !== "••••••••") {
+            toStore.smtpPass = parsedPrev.smtpPass;
+          }
+        }
+      }
+      if (toStore.resendApiKey === "••••••••") {
+        const prev = localStorage.getItem("rma_email_settings");
+        if (prev) {
+          const parsedPrev = JSON.parse(prev);
+          if (parsedPrev?.resendApiKey && parsedPrev.resendApiKey !== "••••••••") {
+            toStore.resendApiKey = parsedPrev.resendApiKey;
+          }
+        }
+      }
+      localStorage.setItem("rma_email_settings", JSON.stringify(toStore));
       window.dispatchEvent(new Event("rma_email_settings_updated"));
     } catch (e) {}
   }
 
-  // Direct write to Firestore immediately so backend /api/email/trigger reads new SMTP/Resend settings right away
+  // Persist directly to server email gateway store so backend routes work regardless of Firebase ID token state
+  if (typeof window !== "undefined" && getAdminAuthToken()) {
+    try {
+      await fetch("/api/email/settings", {
+        method: "POST",
+        headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(updated)
+      });
+    } catch {}
+  }
+
+  // Also write to Firestore so serverless handlers can read new settings
+  const firestorePayload: any = { ...updated };
+  if (firestorePayload.smtpPass === "••••••••") delete firestorePayload.smtpPass;
+  if (firestorePayload.resendApiKey === "••••••••") delete firestorePayload.resendApiKey;
+
   try {
     const { doc, setDoc } = await import("firebase/firestore");
     const db = await getFirestoreDb();
-    await setDoc(doc(db, "settings", "email_settings"), updated, { merge: true });
+    await setDoc(doc(db, "settings", "email_settings"), firestorePayload, { merge: true });
   } catch (err) {
     console.warn("Direct Firestore email_settings write deferred, queuing:", err);
     queueWrite({
       type: "setWithMerge",
       collection: "settings",
       docId: "email_settings",
-      data: updated
+      data: firestorePayload
     }).catch(() => null);
   }
 }
@@ -6381,7 +6614,7 @@ export async function getVolunteers(): Promise<VolunteerProfile[]> {
               );
               fetch("/api/volunteers", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
                 body: JSON.stringify({ volunteer: norm })
               }).catch(() => null);
             }
@@ -6402,7 +6635,7 @@ export async function getVolunteers(): Promise<VolunteerProfile[]> {
   try {
     const apiRes = await fetch("/api/volunteers", {
       method: "GET",
-      headers: { Accept: "application/json" },
+      headers: getAdminAuthHeaders({ Accept: "application/json" }),
       cache: "no-store"
     });
     if (apiRes.ok) {
@@ -6637,23 +6870,21 @@ export async function saveVolunteer(
   try {
     const apiRes = await fetch("/api/volunteers", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ volunteer: normalized })
     });
     if (apiRes.ok) {
-      const apiData = await apiRes.json();
+      const apiData = await apiRes.json().catch(() => ({}));
       if (apiData.supabaseSynced) {
         supabaseSynced = true;
         supabaseError = null;
-      } else if (apiData.supabaseError && !supabaseSynced) {
-        supabaseError = apiData.supabaseError;
       }
       if (apiData.firestoreSynced) {
         firestoreSynced = true;
       }
     }
-  } catch (apiErr) {
-    console.warn("Server /api/volunteers POST fallback:", apiErr);
+  } catch {
+    // Fallback to direct cloud write below
   }
 
   // 3. Save directly to Cloud Firestore `volunteers` collection (`rightmind-african-hub`)
@@ -6665,8 +6896,8 @@ export async function saveVolunteer(
       _deleted: false
     });
     firestoreSynced = true;
-  } catch (err) {
-    console.warn("Firestore volunteer write warning:", err);
+  } catch {
+    // Masked fallback
   }
 
   // Update local cache only after cloud save completes
@@ -6688,8 +6919,8 @@ export async function saveVolunteer(
     supabaseSynced,
     firestoreSynced,
     error: !cloudSuccess
-      ? supabaseError || "Could not save volunteer to cloud database. Please check your network connection."
-      : supabaseError
+      ? getSafeErrorMessage(supabaseError, "Unable to save volunteer record right now. Please try again.")
+      : null
   };
 }
 
@@ -6728,7 +6959,7 @@ export async function deleteVolunteer(
   try {
     await fetch(`/api/volunteers?id=${encodeURIComponent(id)}`, {
       method: "DELETE",
-      headers: { "Content-Type": "application/json" },
+      headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ id, photoPath })
     });
   } catch {}
@@ -6738,8 +6969,8 @@ export async function deleteVolunteer(
     const { doc, deleteDoc } = await import("firebase/firestore");
     const db = await getFirestoreDb();
     await deleteDoc(doc(db, "volunteers", id));
-  } catch (err) {
-    console.warn("Failed to delete volunteer from Firestore:", err);
+  } catch {
+    // Masked fallback
   }
 
   if (typeof window !== "undefined") {

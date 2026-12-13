@@ -15,6 +15,7 @@ import {
   normalizeVolunteerDepartmentName,
   normalizeVolunteerPositionName,
 } from "../../lib/supabaseCms";
+import { getSafeErrorMessage } from "../../lib/errorMask";
 
 interface VolunteerApplicationPageProps {
   onNavigate: (view: string) => void;
@@ -165,7 +166,7 @@ export default function VolunteerApplicationPage({ onNavigate }: VolunteerApplic
       const volunteerApps = apps.filter(a => a.type === "volunteer" || a.type?.includes("volunteer"));
       
       if (volunteerApps.length === 0) {
-        alert("No volunteer application submissions recorded yet. Once candidates submit, they can be exported to your Google Spreadsheet here.");
+        setSubmitError("No volunteer application submissions recorded yet. Once candidates submit, they can be exported to your Google Spreadsheet here.");
         return;
       }
 
@@ -547,8 +548,10 @@ export default function VolunteerApplicationPage({ onNavigate }: VolunteerApplic
     } catch (err: any) {
       console.error("Submission failed:", err);
       setSubmitError(
-        err?.message || 
-        "An unexpected error occurred while transmitting your application. Please check your internet connection and try again."
+        getSafeErrorMessage(
+          err,
+          "An unexpected error occurred while transmitting your application. Please check your internet connection and try again."
+        )
       );
     } finally {
       setIsSubmitting(false);
@@ -664,7 +667,7 @@ export default function VolunteerApplicationPage({ onNavigate }: VolunteerApplic
 
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err: any) {
-      setGfError(err?.message || "Failed to send confirmation email. Please try again.");
+      setGfError(getSafeErrorMessage(err, "Failed to send confirmation email. Please try again."));
     } finally {
       setGfSending(false);
     }

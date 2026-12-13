@@ -28,6 +28,7 @@ import { saveEventToSupabase, deleteEventFromSupabase, fetchAllCMSFromSupabase }
 import { uploadImageToSupabase, isSupabaseConfigured } from "../lib/supabase";
 import { WebsitePopup } from "../types";
 import teenBootcampFlyer from "../assets/images/teen_bootcamp_2026_flyer.png";
+import { getSafeErrorMessage } from "../lib/errorMask";
 
 export interface EventModel {
   id: string;
@@ -231,7 +232,7 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
 
   const handleOpenAddModal = () => {
     if (!hasWriteAccess) {
-      alert("Access Denied: Only Admins can create events.");
+      setOperationFeedback({ text: "Access Denied: Only Admins can create events.", type: "error" });
       return;
     }
     setEditingEvent(null);
@@ -252,7 +253,7 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
 
   const handleOpenEditModal = (event: EventModel) => {
     if (!hasWriteAccess) {
-      alert("Access Denied: Only Admins can edit events.");
+      setOperationFeedback({ text: "Access Denied: Only Admins can edit events.", type: "error" });
       return;
     }
     setEditingEvent(event);
@@ -297,8 +298,9 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
       // Save to Supabase
       const supaRes = await saveEventToSupabase(targetEvent);
       if (!supaRes.success) {
-        setOperationFeedback({ text: `Supabase Error: ${supaRes.error}`, type: "error" });
-        onLogAction(`❌ [EVENT ERROR] Supabase update failed: ${supaRes.error}`);
+        const safeErr = getSafeErrorMessage(supaRes.error, "Unable to sync event changes to cloud storage.");
+        setOperationFeedback({ text: safeErr, type: "error" });
+        onLogAction(`❌ [EVENT ERROR] Cloud sync failed: ${safeErr}`);
       } else {
         setOperationFeedback({ text: `Event "${formData.title}" updated in Supabase successfully!`, type: "success" });
         onLogAction(`📝 [EVENT MODIFIED] Admin updated details for event id [${editingEvent.id}] in Supabase.`);
@@ -324,8 +326,9 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
       // Save to Supabase
       const supaRes = await saveEventToSupabase(targetEvent);
       if (!supaRes.success) {
-        setOperationFeedback({ text: `Supabase Error: ${supaRes.error}`, type: "error" });
-        onLogAction(`❌ [EVENT ERROR] Supabase creation failed: ${supaRes.error}`);
+        const safeErr = getSafeErrorMessage(supaRes.error, "Unable to sync new event to cloud storage.");
+        setOperationFeedback({ text: safeErr, type: "error" });
+        onLogAction(`❌ [EVENT ERROR] Cloud sync failed: ${safeErr}`);
       } else {
         setOperationFeedback({ text: `New event "${formData.title}" created in Supabase!`, type: "success" });
         onLogAction(`📅 [EVENT CREATED] Admin spawned new event in Supabase: "${formData.title}"`);
@@ -353,8 +356,9 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
       
       const supaRes = await deleteEventFromSupabase(id);
       if (!supaRes.success) {
-        setOperationFeedback({ text: `Failed deleting from Supabase: ${supaRes.error}`, type: "error" });
-        onLogAction(`❌ [EVENT DELETE ERROR] Supabase delete failed: ${supaRes.error}`);
+        const safeErr = getSafeErrorMessage(supaRes.error, "Unable to remove event from cloud storage.");
+        setOperationFeedback({ text: safeErr, type: "error" });
+        onLogAction(`❌ [EVENT DELETE ERROR] Cloud delete failed: ${safeErr}`);
       } else {
         setOperationFeedback({ text: `Event "${title}" deleted from Supabase.`, type: "success" });
         onLogAction(`🗑️ [EVENT DELETED] Admin purged event record in Supabase: "${title}" [${id}]`);
@@ -365,7 +369,7 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
   // Popup Campaign methods
   const handleOpenAddPopupModal = () => {
     if (!hasWriteAccess) {
-      alert("Access Denied: Only Admins can create campaigns.");
+      setOperationFeedback({ text: "Access Denied: Only Admins can create campaigns.", type: "error" });
       return;
     }
     setEditingPopup(null);
@@ -390,7 +394,7 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
 
   const handleOpenEditPopupModal = (popup: WebsitePopup) => {
     if (!hasWriteAccess) {
-      alert("Access Denied: Only Admins can modify campaigns.");
+      setOperationFeedback({ text: "Access Denied: Only Admins can modify campaigns.", type: "error" });
       return;
     }
     setEditingPopup(popup);
@@ -501,7 +505,7 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
 
   const handleTogglePopupActive = async (popup: WebsitePopup) => {
     if (!hasWriteAccess) {
-      alert("Access Denied: Only Admins can modify campaigns.");
+      setOperationFeedback({ text: "Access Denied: Only Admins can modify campaigns.", type: "error" });
       return;
     }
 
@@ -514,8 +518,8 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
       await fetchPopups();
 
       onLogAction(`🔔 [POPUP STATUS SHIFTED] Popup "${popup.title}" [${popup.id}] active state set to ${updatedPopup.active ? "ON" : "OFF"}`);
-    } catch (err) {
-      alert("Failed to commit live state toggle.");
+    } catch {
+      setOperationFeedback({ text: "Failed to commit live state toggle.", type: "error" });
     }
   };
 
@@ -526,8 +530,8 @@ export default function AdminEvents({ hasWriteAccess, onLogAction }: AdminEvents
         await deleteWebsitePopup(popupId);
         await fetchPopups();
         onLogAction(`🗑️ [POPUP DELETED] Admin purged popup campaign record: "${title}" [${popupId}]`);
-      } catch (err) {
-        alert("Failed to delete record.");
+      } catch {
+        setOperationFeedback({ text: "Failed to delete record.", type: "error" });
       }
     }
   };

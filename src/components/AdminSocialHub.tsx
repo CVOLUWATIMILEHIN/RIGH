@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { getAdminAuthHeaders } from "../lib/errorMask";
 import { 
   Share2, 
   RefreshCcw, 
@@ -208,14 +209,14 @@ export default function AdminSocialHub({ hasWriteAccess, onLogAction }: AdminSoc
             // Invoke actual Express-hosted Server side Gemini translator!
             const res = await fetch("/api/social/generate-article", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
               body: JSON.stringify({
                 caption: item.caption,
                 platform: item.platform,
                 category: item.category
               })
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             const blogArticle = data.article || `# Default: ${item.title}\n\n${item.caption}`;
             
             const postToAdd: SocialPost = {
@@ -253,10 +254,9 @@ export default function AdminSocialHub({ hasWriteAccess, onLogAction }: AdminSoc
           // Re-load list
           const socialList = await getSocialPosts();
           setPosts(socialList);
-        } catch (err) {
-          console.error("Sync generation fail:", err);
-          setSyncLogs(prev => [...prev, "❌ Failed to connect to backend server api proxy. Falling back to offline model templates."]);
-          showFeedback("Generative compilation failure. Set GEMINI_API_KEY.", "error");
+        } catch {
+          setSyncLogs(prev => [...prev, "❌ Unable to reach article generator right now. Please try again later."]);
+          showFeedback("Unable to generate articles right now. Please try again.", "error");
         } finally {
           setTimeout(() => {
             setIsSyncing(false);
@@ -277,17 +277,17 @@ export default function AdminSocialHub({ hasWriteAccess, onLogAction }: AdminSoc
     
     setIsManualCreating(true);
     try {
-      onLogAction(`📝 Creating custom manual blog. Querying Gemini to compile article...`);
+      onLogAction(`📝 Creating custom manual blog. Compiling article...`);
       const res = await fetch("/api/social/generate-article", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAdminAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           caption: manualCaption,
           platform: manualPlatform,
           category: manualCategory
         })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       
       const newPost: SocialPost = {
         id: `manual_post_${Date.now()}`,
