@@ -63,7 +63,8 @@ export type AdminTabType =
   | "testimonials"
   | "partners"
   | "google-forms"
-  | "live-chat";
+  | "live-chat"
+  | "g3-sessions";
 
 export interface AdminModuleItem {
   id: AdminTabType;
@@ -83,6 +84,7 @@ export const DEFAULT_LIMITED_ADMIN_TABS: AdminTabType[] = [
   "reg-cii",
   "reg-rma",
   "reg-g3",
+  "g3-sessions",
   "reg-smd",
   "teen-bootcamp",
   "events",
@@ -104,7 +106,7 @@ export const ADMIN_ACCESS_PRESETS: {
     label: "Core Team: Executive Director",
     description: "Full operational visibility across programs, registrations, events, LMS, payments, content & users",
     tabs: [
-      "dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "teen-bootcamp", "payments",
+      "dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "g3-sessions", "teen-bootcamp", "payments",
       "events", "resources", "gallery", "website-popups", "social-hub", "google-forms",
       "messages", "testimonials", "partners", "lms-courses", "lms-modules", "lms-students",
       "lms-payments", "lms-enrollments", "lms-certificates", "lms-analytics",
@@ -117,7 +119,7 @@ export const ADMIN_ACCESS_PRESETS: {
     label: "Core Team: Admin & Operations Manager",
     description: "Manage G3 Summit, CII, RMA, Teen Bootcamp, Volunteers, Events, Mailbox, Live Guestbook & Users",
     tabs: [
-      "dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "teen-bootcamp",
+      "dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "g3-sessions", "teen-bootcamp",
       "events", "google-forms", "messages", "visitors-live", "notifications", "live-chat", "user-management"
     ],
     canWrite: true
@@ -127,7 +129,7 @@ export const ADMIN_ACCESS_PRESETS: {
     label: "Core Team: Content & Project Lead",
     description: "Manage Events, Resources, Photo Gallery, Website Popups, Social Hub, Testimonials, Sponsors, Volunteers & G3",
     tabs: [
-      "dashboard", "reg-g3", "volunteers", "events", "resources", "gallery",
+      "dashboard", "reg-g3", "g3-sessions", "volunteers", "events", "resources", "gallery",
       "website-popups", "social-hub", "testimonials", "partners"
     ],
     canWrite: true
@@ -136,7 +138,7 @@ export const ADMIN_ACCESS_PRESETS: {
     id: "registrations-events",
     label: "G3 Summit & Registrations Lead",
     description: "Manage CII, RMA, G3 Summit, Teen Bootcamp registrations, Volunteers, Events, and Google Forms",
-    tabs: ["dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "teen-bootcamp", "events", "google-forms", "visitors-live"],
+    tabs: ["dashboard", "volunteers", "reg-cii", "reg-rma", "reg-g3", "g3-sessions", "teen-bootcamp", "events", "google-forms", "visitors-live"],
     canWrite: true
   },
   {
@@ -220,8 +222,14 @@ export const ADMIN_MODULE_GROUPS: {
       },
       {
         id: "reg-g3" as const,
-        label: "G3 Summit 2026/2027",
+        label: "G3 Summit Registrations",
         icon: Sparkles,
+        roles: ["Viewer (Read Only)", "Standard Write", "Super Admin", "Admin", "Viewer", "Mentor", "Editor"]
+      },
+      {
+        id: "g3-sessions" as const,
+        label: "G3 Sessions & Summaries",
+        icon: BookOpen,
         roles: ["Viewer (Read Only)", "Standard Write", "Super Admin", "Admin", "Viewer", "Mentor", "Editor"]
       },
       {

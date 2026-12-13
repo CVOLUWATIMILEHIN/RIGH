@@ -368,40 +368,61 @@ export default function Homepage({ onOpenJoin, onNavigate }: HomepageProps) {
               </div>
 
               <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-md bg-brand-orange/10 text-brand-orange text-[10px] font-bold uppercase tracking-wider font-mono border border-brand-orange/20">
-                    G3 SERIES 2026/2027 • THE RELEVANCE QUESTION
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-medium">
+                  <span className="font-semibold text-brand-orange">
+                    G3 Series 2026/2027 · The Relevance Question
                   </span>
-                  <span className="text-xs font-mono font-semibold text-slate-500">
-                    Every Saturday in Dec 2026 &amp; Jan 2, 2027 • Session 1 Recap Live
-                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>Sessions 1 &amp; 2 Recaps Live</span>
                 </div>
                 <h3 className="text-lg sm:text-xl font-extrabold text-brand-blue font-display tracking-tight">
                   The Human Advantage: Who Will You Become in a Changing World?
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Five progressive Saturday conversations exploring Identity, Skills &amp; Value Creation, Adaptability &amp; AI, Relationships &amp; Influence, and Intentional Living &amp; Execution—starting with our Dec 5 Session 1 recap on Identity &amp; Personal Responsibility.
+                  Explore Session 1 (Identity &amp; Personal Responsibility) and Session 2 by <strong className="text-brand-blue">Miss Precious Okanume</strong> (Skills, AI Adaptability &amp; Pricing Value), complete with session videos and action checklists.
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 shrink-0 self-start sm:self-auto">
               <button
+                type="button"
                 onClick={() => {
+                  if (typeof window !== "undefined") {
+                    sessionStorage.setItem("rma_g3_active_session", "session-1");
+                  }
                   onNavigate("initiatives-g3");
                   setTimeout(() => {
-                    document.getElementById("g3-session-1-summary")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    window.dispatchEvent(new CustomEvent("rma_g3_select_session", { detail: { sessionId: "session-1" } }));
+                    document.getElementById("g3-session-summaries")?.scrollIntoView({ behavior: "smooth", block: "start" });
                   }, 180);
                 }}
-                className="px-5 py-3 bg-white hover:bg-slate-50 text-brand-blue border border-slate-300 text-xs font-bold rounded-xl uppercase tracking-wider transition-all cursor-pointer font-mono inline-flex items-center gap-2"
+                className="px-4 py-3 bg-white hover:bg-slate-50 text-brand-blue border border-slate-300 text-xs font-bold rounded-xl uppercase tracking-wider transition-all cursor-pointer font-mono inline-flex items-center gap-2 whitespace-nowrap shrink-0"
               >
-                Read Session 1 Summary
+                Session 1 Summary
               </button>
               <button
-                onClick={() => onNavigate("initiatives-g3")}
-                className="px-6 py-3 bg-brand-orange hover:bg-brand-orange/90 text-white text-xs font-bold rounded-xl uppercase tracking-wider transition-all cursor-pointer font-mono inline-flex items-center gap-2 shadow-sm"
+                type="button"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    sessionStorage.setItem("rma_g3_active_session", "session-2");
+                  }
+                  onNavigate("initiatives-g3");
+                  setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent("rma_g3_select_session", { detail: { sessionId: "session-2" } }));
+                    document.getElementById("g3-session-summaries")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }, 180);
+                }}
+                className="px-4 py-3 bg-brand-blue hover:bg-slate-800 text-white text-xs font-bold rounded-xl uppercase tracking-wider transition-all cursor-pointer font-mono inline-flex items-center gap-2 whitespace-nowrap shrink-0"
               >
-                Explore G3 Series 2026/2027 <ArrowRight size={14} />
+                Session 2 Summary
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate("initiatives-g3")}
+                className="px-5 py-3 bg-brand-orange hover:bg-brand-orange/90 text-white text-xs font-bold rounded-xl uppercase tracking-wider transition-all cursor-pointer font-mono inline-flex items-center gap-2 shadow-sm whitespace-nowrap shrink-0"
+              >
+                Explore G3 Series <ArrowRight size={14} />
               </button>
             </div>
           </div>

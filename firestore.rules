@@ -228,6 +228,12 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin() && isValidId(docId);
     }
 
+    match /g3_sessions/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create, update, delete: if isAdmin() && isValidId(docId);
+    }
+
     // Registration collection: PII protected — public can only create validated applications; only admins can read/update/delete
     match /registrations/{docId} {
       allow get, list: if isAdmin();

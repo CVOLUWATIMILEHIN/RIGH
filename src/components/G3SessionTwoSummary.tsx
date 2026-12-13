@@ -5,24 +5,20 @@
 
 import React, { useState } from "react";
 import { PageContainer } from "./PageContainer";
+import { G3SessionVideoPlayer } from "./G3SessionVideoPlayer";
+import { G3SessionRecord, DEFAULT_G3_SESSIONS } from "../lib/db";
 import {
   Check,
   Copy,
   MessageCircle,
   ArrowRight,
-  Compass,
-  Clock,
-  Shield,
   Users,
-  RefreshCw,
   BookOpen,
-  Share2,
-  CheckCircle2,
-  Sparkles,
   Brain,
   Target,
-  Video,
-  Award
+  Share2,
+  Shield,
+  MessageSquare
 } from "lucide-react";
 
 type SummarySectionFilter = "ALL" | "OVERVIEW" | "RELEVANCE" | "PILLARS" | "QANDA";
@@ -30,85 +26,58 @@ type SummarySectionFilter = "ALL" | "OVERVIEW" | "RELEVANCE" | "PILLARS" | "QAND
 interface G3SessionTwoSummaryProps {
   whatsappGroupUrl: string;
   onJumpToRegister: () => void;
+  sessionData?: G3SessionRecord;
+  embedded?: boolean;
 }
 
-const RELEVANCE_PILLARS = [
-  {
-    index: "01",
-    name: "Skills (What Can You Do?)",
-    icon: BookOpen,
-    summary:
-      "Money flows where value is exchanged. Certificates alone are no longer sufficient currencies of relevance in the 21st century.",
-    actionPoint:
-      "Develop depth and excellence in your core skills so your work sells itself, remaining teachable and eager to learn even from juniors."
-  },
-  {
-    index: "02",
-    name: "Capacity & Execution",
-    icon: Target,
-    summary:
-      "Having a skill is different from having the capacity to deploy it. Knowledge is not power until paired with immediate action.",
-    actionPoint:
-      "Shorten the gap between learning and doing. Build projects, volunteer, and get hands-on experience without waiting for perfection."
-  },
-  {
-    index: "03",
-    name: "Adaptability & AI Mastery",
-    icon: Brain,
-    summary:
-      "The easiest path to destruction is nonchalance toward events and technological shifts like AI. Your biggest threat is not AI itself, but a peer who is mastering AI.",
-    actionPoint:
-      "Throw away nonchalance ('I don't care' attitude). Embrace tools like ChatGPT, Claude, and AI video generators to multiply your output."
-  },
-  {
-    index: "04",
-    name: "People Relations & Value",
-    icon: Users,
-    summary:
-      "People will forget what you wore or said, but they will never forget how you made them feel. Client retention depends heavily on relational intelligence.",
-    actionPoint:
-      "Treat every client and customer with genuine gratitude and warmth, transforming one-off buyers into loyal advocates."
-  }
-];
+const DEFAULT_SESSION_2 = DEFAULT_G3_SESSIONS[1];
 
-const PRICING_AND_CLIENT_TIPS = [
-  {
-    title: "Market Research & Baselines",
-    description: "Understand general industry standard price ranges for your services before charging so you neither undercharge nor price yourself out."
-  },
-  {
-    title: "Beginner vs. Expert Pricing",
-    description: "Beginners may charge lower to enter the market and build proof of excellence, whereas exceptional proof of quality commands premium rates."
-  },
-  {
-    title: "Peer Collaboration",
-    description: "Make friends within your niche and openly discuss rate cards and challenges with trusted colleagues to navigate pricing confidence."
-  }
-];
-
-const Q_AND_A_HIGHLIGHTS = [
-  {
-    question: "How do you manage and market multiple skills (e.g. video editor, designer, developer) without confusing clients?",
-    answer: "Lead with one primary skill to build public visibility and community recognition, while stylishly mentioning your other service offerings in your CTAs or portfolio."
-  },
-  {
-    question: "How do you deal with undercharging and overcome the fear of pricing your worth?",
-    answer: "Do thorough market research, benchmark against trusted peers in your niche, and remember that proof of excellence and powerful packaging justify your rates."
-  },
-  {
-    question: "How do you balance learning multiple skills as a perfectionist without burning out?",
-    answer: "Shift your mindset from perfection to progress. Execution and consistency matter far more than endless preparation."
-  }
-];
+const PILLAR_ICONS = [BookOpen, Target, Brain, Users];
 
 export const G3SessionTwoSummary: React.FC<G3SessionTwoSummaryProps> = ({
   whatsappGroupUrl,
-  onJumpToRegister
+  onJumpToRegister,
+  sessionData,
+  embedded = false
 }) => {
   const [sectionFilter, setSectionFilter] = useState<SummarySectionFilter>("ALL");
   const [activePillarIndex, setActivePillarIndex] = useState<string>("01");
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [checkedTakeaways, setCheckedTakeaways] = useState<number[]>([]);
+
+  const dateLabel = sessionData?.dateLabel || DEFAULT_SESSION_2.dateLabel;
+  const sessionTitle = sessionData?.sessionTitle || DEFAULT_SESSION_2.sessionTitle;
+  const overview = sessionData?.overview || DEFAULT_SESSION_2.overview;
+  const moderatorName = sessionData?.moderatorName || DEFAULT_SESSION_2.moderatorName || "Abana Ogechi";
+  const speakerName = sessionData?.speakerName || DEFAULT_SESSION_2.speakerName;
+  const speakerRole = sessionData?.speakerRole || DEFAULT_SESSION_2.speakerRole;
+
+  const pillars =
+    sessionData?.pillars && sessionData.pillars.length > 0
+      ? sessionData.pillars.map((p, idx) => ({
+          ...p,
+          index: p.index || `0${idx + 1}`,
+          icon: PILLAR_ICONS[idx % PILLAR_ICONS.length]
+        }))
+      : DEFAULT_SESSION_2.pillars.map((p, idx) => ({
+          ...p,
+          icon: PILLAR_ICONS[idx % PILLAR_ICONS.length]
+        }));
+
+  const pricingTips =
+    sessionData?.pricingTips && sessionData.pricingTips.length > 0
+      ? sessionData.pricingTips
+      : DEFAULT_SESSION_2.pricingTips;
+
+  const qAndA =
+    sessionData?.qAndA && sessionData.qAndA.length > 0
+      ? sessionData.qAndA
+      : DEFAULT_SESSION_2.qAndA;
+
+  const takeaways =
+    sessionData?.takeaways && sessionData.takeaways.length > 0
+      ? sessionData.takeaways
+      : DEFAULT_SESSION_2.takeaways;
 
   const handleCopyRegistrationLink = () => {
     if (typeof window === "undefined") return;
@@ -124,287 +93,424 @@ export const G3SessionTwoSummary: React.FC<G3SessionTwoSummaryProps> = ({
     );
   };
 
-  return (
-    <div className="bg-gradient-to-b from-purple-50/60 via-white to-purple-50/30 py-12 px-4 sm:px-6 rounded-3xl border border-purple-200/80 my-8 shadow-sm text-left">
-      <PageContainer>
-        
-        {/* Header Badge & Title */}
-        <div className="text-center max-w-3xl mx-auto space-y-4 mb-10">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#2E1065] text-amber-300 text-xs font-mono font-bold uppercase tracking-wider">
-            <Sparkles size={14} className="animate-pulse" />
-            <span>G3 Summit 3.0 • Session 2 Notes &amp; Summary</span>
+  const showSection = (key: Exclude<SummarySectionFilter, "ALL">) =>
+    sectionFilter === "ALL" || sectionFilter === key;
+
+  const activePillar =
+    pillars.find((p) => p.index === activePillarIndex) || pillars[0];
+
+  const content = (
+    <div className="space-y-8 text-left">
+      {/* Editorial Masthead */}
+      <div className="border-b border-slate-200 pb-8 space-y-5">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-500">
+          <span className="font-semibold text-brand-orange">Session 02 Recap</span>
+          <span aria-hidden="true">·</span>
+          <span>{dateLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span>G3 Summit 3.0 — Right-Minds Africa Hub</span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-end">
+          <div className="lg:col-span-8 space-y-3">
+            <h2 className="text-2xl sm:text-4xl font-extrabold text-brand-blue font-display tracking-tight leading-tight text-balance">
+              {sessionTitle}
+            </h2>
+            <p className="text-slate-600 text-sm sm:text-base leading-relaxed max-w-2xl">
+              {overview}
+            </p>
           </div>
 
-          <h2 className="text-2xl sm:text-4xl font-extrabold text-[#2E1065] font-display tracking-tight">
-            The Relevance Question: Who You Become in a Changing World
-          </h2>
-
-          <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
-            Detailed notes and actionable takeaways from Session 2 hosted by <strong className="text-slate-900">Right-Minds Africa Hub</strong>, featuring guest speaker <strong className="text-[#701A75]">Miss Precious Okanume</strong> (Social Media Strategist &amp; Founder, Pregitals Global Ltd) and moderation by <strong className="text-slate-900">Abana Ogechi</strong>.
-          </p>
-
-          {/* Quick Actions Bar */}
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <div className="lg:col-span-4 flex flex-wrap lg:justify-end gap-2.5">
             <button
+              type="button"
               onClick={handleCopyRegistrationLink}
-              className="px-4 py-2 bg-white hover:bg-purple-50 text-[#701A75] border border-purple-200 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer shadow-xs"
+              className="px-4 py-2.5 bg-white hover:bg-slate-100 text-brand-blue border border-slate-300 text-xs font-bold rounded-xl transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               {copiedLink ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-              <span>{copiedLink ? "Link Copied to Clipboard!" : "Copy G3 Summit Link"}</span>
+              <span>{copiedLink ? "Summit Link Copied" : "Share Summit Link"}</span>
             </button>
-
             <a
               href={whatsappGroupUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors shadow-xs"
+              className="px-4 py-2.5 bg-brand-blue hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <MessageCircle size={14} />
-              <span>Join WhatsApp Group</span>
+              <span>Recording &amp; Nuggets</span>
             </a>
-
-            <button
-              onClick={onJumpToRegister}
-              className="px-4 py-2 bg-[#701A75] hover:bg-[#581c87] text-white rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer shadow-xs"
-            >
-              <span>Register for G3 Series</span>
-              <ArrowRight size={14} />
-            </button>
           </div>
         </div>
 
-        {/* Section Filters */}
-        <div className="flex flex-wrap items-center justify-center gap-2 mb-8 border-b border-purple-200/60 pb-6">
-          {(["ALL", "OVERVIEW", "RELEVANCE", "PILLARS", "QANDA"] as const).map((filterKey) => (
+        {/* Clean Accession / Credits Bar */}
+        <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-6 border-t border-slate-200/80 text-xs">
+          <div>
+            <dt className="text-slate-400 font-medium">Host &amp; Moderator</dt>
+            <dd className="text-slate-900 font-semibold mt-0.5">{moderatorName}</dd>
+          </div>
+          <div>
+            <dt className="text-slate-400 font-medium">Guest Speaker</dt>
+            <dd className="text-slate-900 font-semibold mt-0.5">
+              {speakerName} · {speakerRole}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-slate-400 font-medium">Core Theme</dt>
+            <dd className="text-slate-900 font-semibold mt-0.5">
+              Skills, AI Adaptability &amp; Pricing Value
+            </dd>
+          </div>
+          <div>
+            <dt className="text-slate-400 font-medium">Core Series Pillars</dt>
+            <dd className="text-slate-900 font-semibold mt-0.5">
+              God · Growth · Goals (3-Year Series)
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      {/* Session 2 Video Player */}
+      <G3SessionVideoPlayer
+        videoUrl={sessionData?.videoUrl}
+        videoTitle={sessionData?.videoTitle || "G3 Summit 3.0 — Session 2 Recording (Miss Precious Okanume)"}
+        sessionLabel="Session 02"
+        speakerName={speakerName}
+        dateLabel={dateLabel}
+        whatsappGroupUrl={whatsappGroupUrl}
+      />
+
+      {/* Interactive Chapter Filter Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+          {(
+            [
+              { id: "ALL", label: "Full Session Summary" },
+              { id: "OVERVIEW", label: "01. AI Reality & Mindset" },
+              { id: "RELEVANCE", label: "02. 4 Pillars of Relevance" },
+              { id: "PILLARS", label: "03. Pricing & Client Value" },
+              { id: "QANDA", label: "04. Q&A & Takeaways" }
+            ] as const
+          ).map((tab) => (
             <button
-              key={filterKey}
-              onClick={() => setSectionFilter(filterKey)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold tracking-wider uppercase transition-all cursor-pointer ${
-                sectionFilter === filterKey
-                  ? "bg-[#2E1065] text-amber-300 shadow-sm"
-                  : "bg-white hover:bg-purple-50 text-slate-700 border border-purple-200"
+              key={tab.id}
+              type="button"
+              onClick={() => setSectionFilter(tab.id)}
+              className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                sectionFilter === tab.id
+                  ? "bg-white text-brand-blue shadow-xs"
+                  : "text-slate-600 hover:text-brand-blue"
               }`}
             >
-              {filterKey === "ALL" && "Complete Summary"}
-              {filterKey === "OVERVIEW" && "1. Session Overview"}
-              {filterKey === "RELEVANCE" && "2. The 4 Pillars"}
-              {filterKey === "PILLARS" && "3. Pricing & Clients"}
-              {filterKey === "QANDA" && "4. Q & A Highlights"}
+              {tab.label}
             </button>
           ))}
         </div>
 
-        {/* SECTION 1: SESSION OVERVIEW */}
-        {(sectionFilter === "ALL" || sectionFilter === "OVERVIEW") && (
-          <div className="mb-12 bg-white rounded-3xl p-6 sm:p-8 border border-purple-200 shadow-xs space-y-6">
-            <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
-              <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#701A75] flex items-center justify-center font-bold">
-                01
+        <span className="text-xs text-slate-500 font-medium tabular-nums">
+          {checkedTakeaways.length}/{takeaways.length} action items completed
+        </span>
+      </div>
+
+      {/* CHAPTER 01: AI REALITY & DANGER OF NONCHALANCE */}
+      {showSection("OVERVIEW") && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div className="lg:col-span-7 space-y-4">
+              <div className="text-xs font-semibold text-brand-orange">
+                01. Opening Challenge &amp; AI Shifts
               </div>
-              <div>
-                <span className="text-[10px] font-mono font-bold text-[#701A75] uppercase tracking-wider block">Opening &amp; Context</span>
-                <h3 className="text-lg sm:text-xl font-extrabold text-[#2E1065] font-display">
-                  The Reality of AI and Changing Skill Demands
-                </h3>
-              </div>
+              <h3 className="text-xl sm:text-2xl font-extrabold text-brand-blue font-display">
+                The Reality of AI and Changing Skill Demands
+              </h3>
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-prose">
+                <strong className="text-slate-900">{speakerName}</strong> opened Session 2 by confronting the rapid pace of technological evolution in 2026: <em>“Imagine waking up and discovering that 70 percent of the things you currently know how to do can be done by AI—would anyone still be willing to pay you?”</em>
+              </p>
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-prose">
+                Degrees, certificates, and years of experience are valuable foundations, but they are no longer sufficient currencies of relevance. Competence, proof of work, and the ability to adapt quickly to emerging tools determine who thrives and who gets left behind.
+              </p>
             </div>
 
-            <div className="space-y-4 text-sm text-slate-700 leading-relaxed">
-              <p>
-                Miss Precious Okanume opened the session by addressing the rapid pace of technological evolution in 2026. She posed a sobering question: <em>"Imagine waking up and discovering that 70 percent of the things you currently know how to do can be done by AI—would anyone still be willing to pay you?"</em>
+            <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
+              <div className="border-b border-slate-200 pb-3">
+                <h4 className="text-sm font-bold text-brand-blue">
+                  The Danger of Nonchalance
+                </h4>
+              </div>
+              <p className="font-display text-base sm:text-lg italic font-semibold text-brand-blue leading-snug">
+                “Your biggest threat is not AI itself, but a peer who is actively mastering AI.”
               </p>
-              <p>
-                Degrees, certificates, and years of experience are valuable foundations, but they are no longer sufficient currencies of relevance in the 21st century. Competence and the ability to adapt quickly to changing tools (such as AI video generation, automated marketing, and AI architectural assistants) determine who thrives and who gets left behind.
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                A nonchalant attitude (assuming technological shifts are temporary noise) is the fastest path to obsolescence—mirroring legacy brands like Nokia that delayed adaptation. Stay teachable, curious, and execution-driven.
               </p>
-              <div className="p-4 bg-purple-50/80 rounded-2xl border border-purple-200 text-xs sm:text-sm text-[#2E1065] space-y-2">
-                <p className="font-bold">🚨 The Danger of Nonchalance:</p>
-                <p>
-                  A nonchalant attitude (saying <em>"this AI stuff is just noise, they'll talk and stop"</em>) is the fastest path to career destruction and the downfall of formerly flourishing individuals and corporations (e.g. Nokia's delayed transition to touchscreens). Your biggest threat is not AI itself, but a peer who is actively mastering AI.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CHAPTER 02: THE 4 PILLARS OF HUMAN RELEVANCE */}
+      {showSection("RELEVANCE") && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start border-b border-slate-200 pb-6">
+            <div className="lg:col-span-6 space-y-2.5">
+              <div className="text-xs font-semibold text-brand-orange">
+                02. Core Framework
+              </div>
+              <h3 className="text-xl sm:text-2xl font-extrabold text-brand-blue font-display">
+                The {pillars.length} Pillars of Human Relevance in 2026
+              </h3>
+            </div>
+            <div className="lg:col-span-6 text-xs sm:text-sm text-slate-600 leading-relaxed">
+              <p>
+                Relevance in an AI-accelerated economy rests on pairing verified skills with decisive execution, continual adaptability, and genuine relational intelligence. Select each pillar below to review the takeaway and concrete step.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-5 space-y-2">
+              {pillars.map((pillar) => {
+                const IconComp = pillar.icon;
+                const isSelected = activePillar.index === pillar.index;
+                return (
+                  <button
+                    key={pillar.index}
+                    type="button"
+                    onClick={() => setActivePillarIndex(pillar.index)}
+                    className={`w-full text-left px-4 py-3.5 rounded-xl border transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                      isSelected
+                        ? "bg-brand-blue text-white border-brand-blue"
+                        : "bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`text-xs font-mono font-bold tabular-nums shrink-0 ${
+                          isSelected ? "text-brand-orange" : "text-slate-400"
+                        }`}
+                      >
+                        {pillar.index}
+                      </span>
+                      <span className="text-sm font-bold truncate">{pillar.name}</span>
+                    </div>
+                    <IconComp
+                      size={16}
+                      className={isSelected ? "text-brand-orange shrink-0" : "text-slate-400 shrink-0"}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="lg:col-span-7 bg-slate-50 border border-slate-200 rounded-2xl p-6 sm:p-7 space-y-5">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+                <div>
+                  <span className="text-xs font-mono text-brand-orange font-bold tabular-nums block">
+                    Pillar {activePillar.index} of 0{pillars.length}
+                  </span>
+                  <h4 className="text-xl sm:text-2xl font-extrabold text-brand-blue font-display mt-0.5">
+                    {activePillar.name}
+                  </h4>
+                </div>
+                <Shield size={22} className="text-brand-blue/60 shrink-0" />
+              </div>
+
+              <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
+                {activePillar.summary}
+              </p>
+
+              <div className="p-4 bg-white border border-slate-200 rounded-xl space-y-1.5">
+                <span className="text-xs font-bold text-brand-blue block">
+                  Practical Action Step
+                </span>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  {activePillar.actionPoint}
                 </p>
               </div>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* SECTION 2: THE FOUR PILLARS OF RELEVANCE */}
-        {(sectionFilter === "ALL" || sectionFilter === "RELEVANCE") && (
-          <div className="mb-12 space-y-6">
-            <div className="flex items-center gap-3 border-b border-slate-200 pb-4">
-              <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#701A75] flex items-center justify-center font-bold">
-                02
+      {/* CHAPTER 03: PRICING STRATEGIES & CLIENT RETENTION */}
+      {showSection("PILLARS") && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-8">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-6">
+            <div>
+              <div className="text-xs font-semibold text-brand-orange">
+                03. Value Positioning &amp; Client Retention
               </div>
-              <div>
-                <span className="text-[10px] font-mono font-bold text-[#701A75] uppercase tracking-wider block">Core Framework</span>
-                <h3 className="text-lg sm:text-xl font-extrabold text-[#2E1065] font-display">
-                  The Four Pillars of Human Relevance in 2026
-                </h3>
-              </div>
+              <h3 className="text-xl sm:text-2xl font-extrabold text-brand-blue font-display mt-1">
+                Pricing Strategies &amp; Multi-Skilled Positioning
+              </h3>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {RELEVANCE_PILLARS.map((pillar) => {
-                const IconComponent = pillar.icon;
-                const isActive = activePillarIndex === pillar.index;
-                return (
-                  <div
-                    key={pillar.index}
-                    onClick={() => setActivePillarIndex(pillar.index)}
-                    className={`bg-white rounded-3xl p-6 border transition-all cursor-pointer space-y-4 shadow-xs ${
-                      isActive ? "border-[#701A75] ring-2 ring-purple-100 bg-purple-50/20" : "border-slate-200 hover:border-purple-300"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-2xl bg-[#2E1065] text-amber-300 flex items-center justify-center font-mono font-bold text-sm">
-                          {pillar.index}
-                        </div>
-                        <h4 className="text-base font-extrabold text-[#2E1065]">{pillar.name}</h4>
-                      </div>
-                      <IconComponent size={20} className="text-[#701A75]" />
-                    </div>
-
-                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                      {pillar.summary}
-                    </p>
-
-                    <div className="pt-3 border-t border-slate-100 text-xs text-[#701A75] font-semibold flex items-center gap-1.5">
-                      <span>💡 Actionable Step:</span>
-                      <span className="text-slate-700 font-normal">{pillar.actionPoint}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <span className="text-xs text-slate-500">
+              How to benchmark worth, build proof, and retain loyal clients
+            </span>
           </div>
-        )}
 
-        {/* SECTION 3: PRICING, CLIENTS & SKILL BALANCING */}
-        {(sectionFilter === "ALL" || sectionFilter === "PILLARS") && (
-          <div className="mb-12 bg-white rounded-3xl p-6 sm:p-8 border border-purple-200 shadow-xs space-y-6">
-            <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
-              <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#701A75] flex items-center justify-center font-bold">
-                03
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {pricingTips.map((tip, idx) => (
+              <div
+                key={idx}
+                className="p-5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5"
+              >
+                <span className="text-xs font-mono font-bold text-brand-orange tabular-nums block">
+                  Strategy 0{idx + 1}
+                </span>
+                <h4 className="text-base font-extrabold text-brand-blue font-display">
+                  {tip.title}
+                </h4>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  {tip.description}
+                </p>
               </div>
-              <div>
-                <span className="text-[10px] font-mono font-bold text-[#701A75] uppercase tracking-wider block">Freelance &amp; Business Mastery</span>
-                <h3 className="text-lg sm:text-xl font-extrabold text-[#2E1065] font-display">
-                  Pricing Strategies &amp; Multi-Skilled Positioning
-                </h3>
-              </div>
-            </div>
+            ))}
+          </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {PRICING_AND_CLIENT_TIPS.map((tip, idx) => (
-                <div key={idx} className="p-5 bg-purple-50/50 rounded-2xl border border-purple-200 space-y-2">
-                  <span className="text-[10px] font-mono font-bold text-[#701A75] uppercase">Strategy #{idx + 1}</span>
-                  <h4 className="text-sm font-extrabold text-[#2E1065]">{tip.title}</h4>
-                  <p className="text-xs text-slate-600 leading-relaxed">{tip.description}</p>
-                </div>
-              ))}
+          <div className="pt-6 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div className="lg:col-span-4">
+              <h4 className="text-base font-extrabold text-brand-blue font-display">
+                Client Retention Principle
+              </h4>
             </div>
-
-            <div className="p-5 bg-amber-50 border border-amber-200 rounded-2xl text-xs sm:text-sm text-amber-950 space-y-2">
-              <p className="font-bold text-amber-900">✨ Pro Tip on Client Retention:</p>
-              <p>
-                People will forget how expensive your clothes looked or what you wore, but they will never forget how you made them feel. Always express deep gratitude and warmth when clients support your business—even on smaller purchases—to turn them into lifelong advocates.
+            <div className="lg:col-span-8">
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                People will forget how polished your presentation looked or what you wore, but they will never forget how you made them feel. Express genuine gratitude and warmth when clients trust your work—even on smaller engagements—to transform one-off buyers into lifelong advocates.
               </p>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* SECTION 4: Q & A HIGHLIGHTS */}
-        {(sectionFilter === "ALL" || sectionFilter === "QANDA") && (
-          <div className="mb-12 space-y-6">
-            <div className="flex items-center gap-3 border-b border-slate-200 pb-4">
-              <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#701A75] flex items-center justify-center font-bold">
-                04
-              </div>
-              <div>
-                <span className="text-[10px] font-mono font-bold text-[#701A75] uppercase tracking-wider block">Interactive Segment</span>
-                <h3 className="text-lg sm:text-xl font-extrabold text-[#2E1065] font-display">
-                  Key Q &amp; A Insights &amp; Mentorship
-                </h3>
-              </div>
+      {/* CHAPTER 04: Q&A HIGHLIGHTS & ACTION CHECKLIST */}
+      {showSection("QANDA") && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Q&A Highlights */}
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5">
+            <div className="border-b border-slate-200 pb-4 space-y-1">
+              <span className="text-xs font-semibold text-brand-orange block">
+                04. Interactive Segment
+              </span>
+              <h3 className="text-xl font-extrabold text-brand-blue font-display">
+                Key Q&amp;A Insights &amp; Mentorship
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-500">
+                Practical answers on positioning multiple skills, fair pricing, and overcoming perfectionism.
+              </p>
             </div>
 
-            <div className="space-y-4">
-              {Q_AND_A_HIGHLIGHTS.map((qa, index) => (
-                <div key={index} className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-3">
-                  <div className="flex items-start gap-3">
-                    <span className="px-2 py-0.5 rounded bg-purple-100 text-[#701A75] text-[10px] font-mono font-bold shrink-0 mt-0.5">
-                      Q{index + 1}
-                    </span>
-                    <h4 className="text-sm font-extrabold text-[#2E1065]">{qa.question}</h4>
+            <div className="divide-y divide-slate-200">
+              {qAndA.map((qa, index) => (
+                <div key={index} className="py-4 first:pt-1 last:pb-1 space-y-2">
+                  <div className="flex items-start gap-2.5">
+                    <MessageSquare size={15} className="text-brand-orange shrink-0 mt-1" />
+                    <h4 className="text-sm font-bold text-brand-blue leading-snug">
+                      {qa.question}
+                    </h4>
                   </div>
-                  <div className="pl-7 border-l-2 border-[#701A75]/30 text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    <p>{qa.answer}</p>
-                  </div>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed pl-6">
+                    {qa.answer}
+                  </p>
                 </div>
               ))}
             </div>
           </div>
-        )}
 
-        {/* Interactive Takeaway Checklists */}
-        <div className="bg-[#2E1065] text-white rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl">
-          <div className="space-y-2">
-            <span className="text-xs font-mono font-bold text-amber-300 uppercase tracking-widest block">
-              Personal Action Plan
-            </span>
-            <h3 className="text-xl sm:text-2xl font-extrabold font-display">
-              G3 Session 2 Takeaway Checklist
-            </h3>
-            <p className="text-xs text-purple-200">
-              Check off each action step as you review your notes and prepare for the upcoming week of the summit.
-            </p>
-          </div>
-
-          <div className="space-y-3">
-            {[
-              "Audit my current skill stack and identify gaps where AI can amplify my productivity.",
-              "Commit to executing immediately rather than waiting for perfection or getting stuck in endless theory.",
-              "Improve my people relationship skills and make every client/customer feel valued.",
-              "Benchmark my pricing against industry standards and communicate my value with confidence.",
-              "Share the G3 Summit registration link on my social media statuses to invite others."
-            ].map((text, idx) => {
-              const isChecked = checkedTakeaways.includes(idx);
-              return (
-                <div
-                  key={idx}
-                  onClick={() => toggleTakeaway(idx)}
-                  className={`p-4 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
-                    isChecked ? "bg-emerald-900/40 border-emerald-500/50 text-emerald-100" : "bg-white/5 border-white/10 hover:bg-white/10 text-purple-100"
-                  }`}
-                >
-                  <div className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
-                    isChecked ? "bg-emerald-500 border-emerald-400 text-white" : "border-white/30 bg-transparent"
-                  }`}>
-                    {isChecked && <Check size={14} className="stroke-[3]" />}
-                  </div>
-                  <span className={`text-xs sm:text-sm font-medium ${isChecked ? "line-through opacity-90" : ""}`}>
-                    {text}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="pt-4 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="text-xs text-purple-200">
-              {checkedTakeaways.length} of 5 action items completed. Keep growing!
+          {/* Interactive Action Checklist */}
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
+            <div className="border-b border-slate-200 pb-4 space-y-1">
+              <span className="text-xs font-semibold text-brand-orange block">
+                Personal Action Plan
+              </span>
+              <h3 className="text-xl font-extrabold text-brand-blue font-display">
+                Session 2 Takeaway Checklist
+              </h3>
+              <p className="text-xs text-slate-500">
+                Check off each action step as you apply insights from Miss Precious Okanume&apos;s session.
+              </p>
             </div>
-            <button
-              onClick={onJumpToRegister}
-              className="px-6 py-3 bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold uppercase rounded-xl transition-colors cursor-pointer shadow-md inline-flex items-center gap-2"
-            >
-              <span>Continue G3 Summit Journey</span>
-              <ArrowRight size={14} />
-            </button>
+
+            <div className="divide-y divide-slate-100">
+              {takeaways.map((text, idx) => {
+                const isChecked = checkedTakeaways.includes(idx);
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => toggleTakeaway(idx)}
+                    className="w-full py-3 text-left flex items-start gap-3 hover:bg-slate-50/70 transition-colors cursor-pointer rounded-lg px-2"
+                  >
+                    <span
+                      className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                        isChecked
+                          ? "bg-emerald-600 border-emerald-600 text-white"
+                          : "bg-white border-slate-300 text-transparent"
+                      }`}
+                    >
+                      <Check size={12} />
+                    </span>
+                    <span
+                      className={`text-xs sm:text-sm font-medium leading-snug ${
+                        isChecked ? "text-slate-500 line-through" : "text-slate-800"
+                      }`}
+                    >
+                      {text}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-4 border-t border-slate-200 flex flex-col gap-2.5">
+              <a
+                href={whatsappGroupUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3 px-4 bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-bold text-xs uppercase tracking-wider rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <MessageCircle size={15} />
+                <span>Discuss Takeaways on WhatsApp</span>
+              </a>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleCopyRegistrationLink}
+                  className="py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  {copiedLink ? <Check size={13} className="text-emerald-600" /> : <Share2 size={13} />}
+                  <span>{copiedLink ? "Link Copied" : "Copy Reg Link"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onJumpToRegister}
+                  className="py-2.5 px-3 bg-brand-orange hover:bg-orange-600 text-white text-xs font-bold rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <span>Register Now</span>
+                  <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-
-      </PageContainer>
+      )}
     </div>
+  );
+
+  if (embedded) {
+    return (
+      <div id="g3-session-2-summary" className="scroll-mt-24">
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <section
+      id="g3-session-2-summary"
+      className="py-16 sm:py-20 bg-[#F8FAFC] border-b border-slate-200/80 scroll-mt-24 text-left"
+    >
+      <PageContainer>{content}</PageContainer>
+    </section>
   );
 };
 

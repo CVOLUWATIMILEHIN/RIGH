@@ -8,6 +8,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { PageContainer } from "./PageContainer";
 import { G3SessionOneSummary } from "./G3SessionOneSummary";
 import { G3SessionTwoSummary } from "./G3SessionTwoSummary";
+import { G3SessionDynamicView } from "./G3SessionDynamicView";
 import {
   ArrowLeft,
   ArrowRight,
@@ -51,7 +52,10 @@ import {
   G3MeetConfig,
   DEFAULT_G3_MEET_CONFIG,
   getG3MeetConfig,
-  normalizeGoogleMeetUrl
+  normalizeGoogleMeetUrl,
+  getG3Sessions,
+  DEFAULT_G3_SESSIONS,
+  G3SessionRecord
 } from "../lib/db";
 import { getSafeErrorMessage } from "../lib/errorMask";
 import speakerPreciousFlyer from "../assets/images/g3_speaker_precious_okanume.png";
@@ -183,6 +187,78 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
       window.removeEventListener("storage", syncMeetConfig);
     };
   }, []);
+
+  const [g3Sessions, setG3Sessions] = useState<G3SessionRecord[]>(DEFAULT_G3_SESSIONS);
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      const stored = sessionStorage.getItem("rma_g3_active_session");
+      if (stored) {
+        sessionStorage.removeItem("rma_g3_active_session");
+        return stored;
+      }
+      if (window.location.hash === "#g3-session-1-summary") return "session-1";
+      if (window.location.hash === "#g3-session-2-summary") return "session-2";
+    }
+    return "session-2";
+  });
+
+  useEffect(() => {
+    let active = true;
+    const syncSessions = async () => {
+      try {
+        const list = await getG3Sessions();
+        if (active && list.length > 0) setG3Sessions(list);
+      } catch {}
+    };
+    syncSessions();
+    window.addEventListener("rma_g3_sessions_updated", syncSessions);
+    window.addEventListener("storage", syncSessions);
+    return () => {
+      active = false;
+      window.removeEventListener("rma_g3_sessions_updated", syncSessions);
+      window.removeEventListener("storage", syncSessions);
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncFromNavigation = () => {
+      const stored = sessionStorage.getItem("rma_g3_active_session");
+      if (stored) {
+        sessionStorage.removeItem("rma_g3_active_session");
+        setActiveSessionId(stored);
+      } else if (window.location.hash === "#g3-session-1-summary") {
+        setActiveSessionId("session-1");
+      } else if (window.location.hash === "#g3-session-2-summary") {
+        setActiveSessionId("session-2");
+      }
+    };
+    const handleCustomSelect = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ sessionId?: string }>).detail;
+      if (detail?.sessionId) {
+        setActiveSessionId(detail.sessionId);
+      }
+    };
+    window.addEventListener("hashchange", syncFromNavigation);
+    window.addEventListener("rma_g3_select_session", handleCustomSelect);
+    return () => {
+      window.removeEventListener("hashchange", syncFromNavigation);
+      window.removeEventListener("rma_g3_select_session", handleCustomSelect);
+    };
+  }, []);
+
+  const visibleSessions = g3Sessions.filter((s) => s.isVisible !== false);
+  const currentActiveSession =
+    visibleSessions.find((s) => s.id === activeSessionId) ||
+    visibleSessions[visibleSessions.length - 1] ||
+    DEFAULT_G3_SESSIONS[1];
+
+  const jumpToSessionSummary = (sessionId: string) => {
+    setActiveSessionId(sessionId);
+    const el = document.getElementById("g3-session-summaries");
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const activeMeetUrl = normalizeGoogleMeetUrl(g3MeetConfig.meetUrl || "");
   const activeMeetCode = activeMeetUrl.match(/meet\.google\.com\/([a-z0-9-]+)/i)?.[1] || "";
@@ -549,16 +625,25 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
                     )}
                   </button>
                 )}
-                <a
-                  href="#g3-session-1-summary"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-[#0F2942]/5 hover:bg-[#0F2942]/10 text-brand-blue border border-brand-blue/20 font-bold text-sm rounded-xl transition-all"
+                <button
+                  type="button"
+                  onClick={() => jumpToSessionSummary("session-1")}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3.5 bg-[#0F2942]/5 hover:bg-[#0F2942]/10 text-brand-blue border border-brand-blue/20 font-bold text-sm rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <BookOpen size={16} />
                   <span>Session 1 Summary</span>
-                </a>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => jumpToSessionSummary("session-2")}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3.5 bg-brand-blue hover:bg-slate-800 text-white font-bold text-sm rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Video size={16} />
+                  <span>Session 2 Summary &amp; Video</span>
+                </button>
                 <a
                   href="#g3-curriculum"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-white hover:bg-slate-50 text-brand-blue border border-slate-300 font-bold text-sm rounded-xl transition-all"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3.5 bg-white hover:bg-slate-50 text-brand-blue border border-slate-300 font-bold text-sm rounded-xl transition-all whitespace-nowrap shrink-0"
                 >
                   Explore 5-Week Conversations
                 </a>
@@ -904,17 +989,91 @@ export default function G3ProgramPage({ onBack, onOpenJoin }: G3ProgramPageProps
         </section>
       )}
 
-      {/* 1C. SESSION 1 OFFICIAL RECAP & EXECUTIVE SUMMARY (DEC 5, 2026) */}
-      <G3SessionOneSummary
-        whatsappGroupUrl={G3_WHATSAPP_GROUP_URL}
-        onJumpToRegister={scrollToRegister}
-      />
+      {/* 1C. UNIFIED SESSION SUMMARIES & VIDEO RECAPS (TABBED SECTION TO PREVENT BUSY PAGE) */}
+      {visibleSessions.length > 0 && (
+        <section
+          id="g3-session-summaries"
+          className="py-14 sm:py-18 bg-[#F8FAFC] border-b border-slate-200/80 scroll-mt-24 text-left"
+        >
+          {/* Anchor hooks for direct section links */}
+          <span id="g3-session-1-summary" className="sr-only scroll-mt-24" />
+          <span id="g3-session-2-summary" className="sr-only scroll-mt-24" />
 
-      {/* 1D. SESSION 2 OFFICIAL RECAP & EXECUTIVE SUMMARY (MISS PRECIOUS OKANUME) */}
-      <G3SessionTwoSummary
-        whatsappGroupUrl={G3_WHATSAPP_GROUP_URL}
-        onJumpToRegister={scrollToRegister}
-      />
+          <PageContainer>
+            <div className="space-y-8">
+              {/* Compact Session Switcher Toolbar */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-0.5">
+                  <span className="text-xs font-semibold text-brand-orange block">
+                    G3 Summit 3.0 Archive · Summaries &amp; Videos
+                  </span>
+                  <h2 className="text-lg sm:text-xl font-extrabold text-brand-blue font-display">
+                    Select a Session to Read Notes &amp; Watch Video
+                  </h2>
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="G3 Summit Sessions"
+                  className="inline-flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl"
+                >
+                  {visibleSessions.map((sess, idx) => {
+                    const isActive = currentActiveSession?.id === sess.id;
+                    const shortLabel = sess.weekNumber || `Session 0${idx + 1}`;
+                    return (
+                      <button
+                        key={sess.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setActiveSessionId(sess.id)}
+                        className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                          isActive
+                            ? "bg-brand-blue text-white shadow-xs"
+                            : "text-slate-600 hover:text-brand-blue hover:bg-white/80"
+                        }`}
+                      >
+                        <span>
+                          {shortLabel} · {sess.speakerName.split(" ").slice(-1)[0]}
+                        </span>
+                        {sess.videoUrl && (
+                          <Video
+                            size={13}
+                            className={isActive ? "text-brand-orange" : "text-slate-400"}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Active Session Content */}
+              {currentActiveSession.id === "session-1" ? (
+                <G3SessionOneSummary
+                  whatsappGroupUrl={G3_WHATSAPP_GROUP_URL}
+                  onJumpToRegister={scrollToRegister}
+                  sessionData={currentActiveSession}
+                  embedded
+                />
+              ) : currentActiveSession.id === "session-2" ? (
+                <G3SessionTwoSummary
+                  whatsappGroupUrl={G3_WHATSAPP_GROUP_URL}
+                  onJumpToRegister={scrollToRegister}
+                  sessionData={currentActiveSession}
+                  embedded
+                />
+              ) : (
+                <G3SessionDynamicView
+                  session={currentActiveSession}
+                  whatsappGroupUrl={G3_WHATSAPP_GROUP_URL}
+                  onJumpToRegister={scrollToRegister}
+                />
+              )}
+            </div>
+          </PageContainer>
+        </section>
+      )}
 
       {/* 2. THE THREE INTERCONNECTED DIMENSIONS (GOD • GROWTH • GOALS) */}
       <section className="py-16 sm:py-20 bg-white border-b border-slate-200/80">

@@ -97,6 +97,7 @@ import AdminG3BroadcastModal, { G3BroadcastTemplateId } from "./AdminG3Broadcast
 import AdminUserManagement from "./AdminUserManagement";
 import AdminEvents from "./AdminEvents";
 import AdminResources from "./AdminResources";
+import AdminG3Sessions from "./AdminG3Sessions";
 import AdminPayments from "./AdminPayments";
 import AdminGallery from "./AdminGallery";
 import AdminNotifications from "./AdminNotifications";
@@ -4251,6 +4252,21 @@ export default function AdminPortal({ onBack }: AdminPortalProps) {
                 <AdminResources 
                   hasWriteAccess={hasContentWriteAccess} 
                   onLogAction={addTerminalLog} 
+                />
+              </motion.div>
+            )}
+
+            {/* Tab: G3 Sessions & Summaries */}
+            {activeTab === "g3-sessions" && (
+              <motion.div
+                key="g3-sessions"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+              >
+                <AdminG3Sessions
+                  hasWriteAccess={hasContentWriteAccess}
+                  onLogAction={addTerminalLog}
                 />
               </motion.div>
             )}

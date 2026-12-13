@@ -344,6 +344,30 @@
         "updated_at": { "type": "string" }
       },
       "required": ["id", "full_name", "slug", "role", "department", "biography", "photo_url", "status"]
+    },
+    "G3Session": {
+      "title": "G3Session",
+      "description": "G3 Summit weekly session summaries, speaker notes, video recordings, pillars, Q&A, and takeaways",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "weekNumber": { "type": "string" },
+        "sessionTitle": { "type": "string" },
+        "speakerName": { "type": "string" },
+        "speakerRole": { "type": "string" },
+        "moderatorName": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "videoTitle": { "type": "string" },
+        "overview": { "type": "string" },
+        "pillars": { "type": "array" },
+        "pricingTips": { "type": "array" },
+        "qAndA": { "type": "array" },
+        "takeaways": { "type": "array", "items": { "type": "string" } },
+        "isVisible": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "weekNumber", "sessionTitle", "speakerName", "dateLabel", "overview", "isVisible"]
     }
   },
   "firestore": {
@@ -426,6 +450,10 @@
     "/volunteers/{volunteerId}": {
       "schema": "Volunteer",
       "description": "Onboarded Right-Minds Africa volunteer profiles"
+    },
+    "/g3_sessions/{sessionId}": {
+      "schema": "G3Session",
+      "description": "G3 Summit weekly session summaries and video recordings"
     }
   }
 }

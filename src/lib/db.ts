@@ -1579,6 +1579,381 @@ export async function saveG3MeetConfig(config: Partial<G3MeetConfig>): Promise<G
   return payload;
 }
 
+export interface G3SessionPillar {
+  index: string;
+  name: string;
+  summary: string;
+  actionPoint: string;
+}
+
+export interface G3SessionPricingTip {
+  title: string;
+  description: string;
+}
+
+export interface G3SessionQandA {
+  question: string;
+  answer: string;
+}
+
+export interface G3SessionRecord {
+  id: string; // e.g. "session-1", "session-2"
+  weekNumber: string; // e.g. "Week 01", "Week 02"
+  sessionTitle: string;
+  speakerName: string;
+  speakerRole: string;
+  moderatorName?: string;
+  dateLabel: string;
+  videoUrl?: string;
+  videoTitle?: string;
+  overview: string;
+  pillars: G3SessionPillar[];
+  pricingTips: G3SessionPricingTip[];
+  qAndA: G3SessionQandA[];
+  takeaways: string[];
+  isVisible: boolean;
+  updatedAt?: string;
+}
+
+export const DEFAULT_G3_SESSIONS: G3SessionRecord[] = [
+  {
+    id: "session-1",
+    weekNumber: "Week 01",
+    sessionTitle: "The Relevance of Identity, Self-Awareness & Personal Responsibility",
+    speakerName: "Gracious-Esther Uruawuike",
+    speakerRole: "Growth Mindset & Performance Coach • Founder, Right-Minds Africa Hub",
+    moderatorName: "Godstime Greg",
+    dateLabel: "Saturday, December 5, 2026 • 8:00 PM WAT",
+    videoUrl: "",
+    videoTitle: "G3 Summit 3.0 — Session 1 Recording (Dec 5, 2026)",
+    overview:
+      "Session 1 opened G3 Summit 3.0 with a grounding challenge: amidst rapid technological shifts like AI and relentless social pressure, relevance belongs to those who know who they are and take ownership of who they are becoming—starting in December rather than waiting for short-lived January 1st resolutions.",
+    pillars: [
+      {
+        index: "01",
+        name: "Growth",
+        summary:
+          "Ask yourself honestly what you must learn, unlearn, and build in discipline and courage ahead of 2027.",
+        actionPoint:
+          "Personal development cannot be outsourced—actively upgrade skills in communication, project management, AI, graphic design, and everyday life skills."
+      },
+      {
+        index: "02",
+        name: "Decisions",
+        summary:
+          "Life carries real trade-offs and risks; responsibility means owning the full consequences of the paths you choose.",
+        actionPoint:
+          "As shared from Gracious-Esther's personal journey returning to school, stay committed through demanding seasons rather than blaming circumstances."
+      },
+      {
+        index: "03",
+        name: "Time",
+        summary:
+          "Audit where your hours and attention go each day, scheduling priorities with intention before another year slips by.",
+        actionPoint:
+          "Prepare early through December reflection ahead of the upcoming 40-day reinvention program starting in January."
+      },
+      {
+        index: "04",
+        name: "Environment",
+        summary:
+          "Be deliberate about the friendships, conversations, and rooms you allow to shape your mindset and standards.",
+        actionPoint:
+          "Surround yourself with purposeful voices who challenge your growth rather than performative spaces that erode your values."
+      },
+      {
+        index: "05",
+        name: "Mistakes",
+        summary:
+          "Acknowledge errors honestly, apologize where needed, make concrete adjustments, and refuse to shift blame.",
+        actionPoint:
+          "Break counterproductive and generational patterns through conscious accountability instead of rationalizing stagnation."
+      }
+    ],
+    pricingTips: [
+      {
+        title: "Established in Christ",
+        description:
+          "Build a deep spiritual anchor in God so your courage and self-worth flow from enduring convictions rather than shifting trends or public applause."
+      },
+      {
+        title: "Avoid Comparison (Pyramid Flow)",
+        description:
+          "Focus on impacting one life at a time instead of measuring your timeline against viral milestones or peers—eliminating distraction and hurried living."
+      },
+      {
+        title: "Let Identity Inform Decisions",
+        description:
+          "Use a clear sense of who you are to filter the opportunities you pursue, the boundaries you set, and the relationships you build or release."
+      }
+    ],
+    qAndA: [
+      {
+        question: "Why start G3 reflections in December instead of waiting for January 1st?",
+        answer:
+          "Starting meaningful self-assessment and mindset re-engineering in December prevents relying on short-lived New Year resolutions and builds lasting momentum into 2027."
+      },
+      {
+        question: "What is borrowed identity and how do young people avoid it?",
+        answer:
+          "Borrowed identity is shrinking or contorting yourself to chase viral timelines or online validation. Strong self-knowledge and a 5–15 year integrity vision keep you anchored."
+      }
+    ],
+    takeaways: [
+      "Who are you becoming as you step toward 2027?",
+      "What are the three core values guiding your integrity over the next 5 to 15 years?",
+      "What counterproductive pattern do you need to confront today?",
+      "What personal responsibility have you been avoiding?",
+      "What is one intentional action you will take in the next 7 days?"
+    ],
+    isVisible: true
+  },
+  {
+    id: "session-2",
+    weekNumber: "Week 02",
+    sessionTitle: "The Relevance Question: Who You Become in a Changing World",
+    speakerName: "Miss Precious Okanume",
+    speakerRole: "Social Media Strategist, Digital Product Creator & Founder, Pregitals Global Ltd",
+    moderatorName: "Abana Ogechi",
+    dateLabel: "Saturday, December 12, 2026 • 8:00 PM WAT",
+    videoUrl: "",
+    videoTitle: "G3 Summit 3.0 — Session 2 Recording (Miss Precious Okanume)",
+    overview:
+      "Miss Precious Okanume addressed the rapid pace of technological change in 2026, asking: if 70% of what you currently know how to do can be done by AI, would anyone still pay you? Degrees and certificates alone are no longer sufficient currencies of relevance—competence, immediate execution, adaptability to AI tools, and genuine relational intelligence determine who thrives.",
+    pillars: [
+      {
+        index: "01",
+        name: "Skills (What Can You Do?)",
+        summary:
+          "Money flows where value is exchanged. Certificates alone are no longer sufficient currencies of relevance in the 21st century.",
+        actionPoint:
+          "Develop depth and excellence in your core skills so your work sells itself, remaining teachable and eager to learn even from juniors."
+      },
+      {
+        index: "02",
+        name: "Capacity & Execution",
+        summary:
+          "Having a skill is different from having the capacity to deploy it. Knowledge is not power until paired with immediate action.",
+        actionPoint:
+          "Shorten the gap between learning and doing. Build projects, volunteer, and get hands-on experience without waiting for perfection."
+      },
+      {
+        index: "03",
+        name: "Adaptability & AI Mastery",
+        summary:
+          "The easiest path to destruction is nonchalance toward technological shifts like AI. Your biggest threat is not AI itself, but a peer who is mastering AI.",
+        actionPoint:
+          "Throw away nonchalance ('I don't care' attitude). Embrace tools like ChatGPT, Claude, and AI video generators to multiply your output."
+      },
+      {
+        index: "04",
+        name: "People Relations & Value",
+        summary:
+          "People will forget what you wore or said, but they will never forget how you made them feel. Client retention depends heavily on relational intelligence.",
+        actionPoint:
+          "Treat every client and customer with genuine gratitude and warmth, transforming one-off buyers into loyal advocates."
+      }
+    ],
+    pricingTips: [
+      {
+        title: "Market Research & Baselines",
+        description:
+          "Understand general industry standard price ranges for your services before charging so you neither undercharge nor price yourself out."
+      },
+      {
+        title: "Beginner vs. Expert Pricing",
+        description:
+          "Beginners may charge lower to enter the market and build proof of excellence, whereas exceptional proof of quality commands premium rates."
+      },
+      {
+        title: "Peer Collaboration",
+        description:
+          "Make friends within your niche and openly discuss rate cards and challenges with trusted colleagues to navigate pricing confidence."
+      }
+    ],
+    qAndA: [
+      {
+        question: "How do you manage and market multiple skills (e.g. video editor, designer, developer) without confusing clients?",
+        answer:
+          "Lead with one primary skill to build public visibility and community recognition, while stylishly mentioning your other service offerings in your CTAs or portfolio."
+      },
+      {
+        question: "How do you deal with undercharging and overcome the fear of pricing your worth?",
+        answer:
+          "Do thorough market research, benchmark against trusted peers in your niche, and remember that proof of excellence and powerful packaging justify your rates."
+      },
+      {
+        question: "How do you balance learning multiple skills as a perfectionist without burning out?",
+        answer:
+          "Shift your mindset from perfection to progress. Execution and consistency matter far more than endless preparation."
+      }
+    ],
+    takeaways: [
+      "Audit my current skill stack and identify gaps where AI can amplify my productivity.",
+      "Commit to executing immediately rather than waiting for perfection or getting stuck in endless theory.",
+      "Improve my people relationship skills and make every client/customer feel valued.",
+      "Benchmark my pricing against industry standards and communicate my value with confidence.",
+      "Share the G3 Summit registration link on my social media statuses to invite others."
+    ],
+    isVisible: true
+  }
+];
+
+function getDeletedG3SessionIdsLocal(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("rma_g3_deleted_sessions");
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function mergeG3Sessions(sources: G3SessionRecord[][], deletedIds: Set<string>): G3SessionRecord[] {
+  const byId = new Map<string, G3SessionRecord>();
+  for (const list of sources) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || !item.id || deletedIds.has(item.id)) continue;
+      const existing = byId.get(item.id);
+      if (!existing) {
+        byId.set(item.id, item);
+      } else {
+        const existingTs = existing.updatedAt ? Date.parse(existing.updatedAt) : 0;
+        const nextTs = item.updatedAt ? Date.parse(item.updatedAt) : 0;
+        if (nextTs >= existingTs) {
+          byId.set(item.id, { ...existing, ...item });
+        }
+      }
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => {
+    const numA = parseInt((a.weekNumber || a.id).replace(/\D/g, ""), 10);
+    const numB = parseInt((b.weekNumber || b.id).replace(/\D/g, ""), 10);
+    if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
+      return numA - numB;
+    }
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export async function getG3Sessions(): Promise<G3SessionRecord[]> {
+  const deletedIds = new Set(getDeletedG3SessionIdsLocal());
+  let localList: G3SessionRecord[] = [];
+  if (typeof window !== "undefined") {
+    const local = localStorage.getItem("rma_g3_sessions");
+    if (local) {
+      try {
+        const parsed = JSON.parse(local);
+        if (Array.isArray(parsed)) {
+          localList = parsed;
+        }
+      } catch {}
+    }
+  }
+
+  let sessions = mergeG3Sessions([DEFAULT_G3_SESSIONS, localList], deletedIds);
+
+  try {
+    const { collection, getDocs } = await import("firebase/firestore");
+    const db = await getFirestoreDb();
+    const snap = await Promise.race([
+      getDocs(collection(db, "g3_sessions")),
+      new Promise<any>((resolve) => setTimeout(() => resolve(null), 2500))
+    ]);
+    if (snap && !snap.empty) {
+      const remoteList: G3SessionRecord[] = [];
+      snap.forEach((d: any) => {
+        remoteList.push({ id: d.id, ...(d.data() as Omit<G3SessionRecord, "id">) } as G3SessionRecord);
+      });
+      if (remoteList.length > 0) {
+        sessions = mergeG3Sessions([DEFAULT_G3_SESSIONS, localList, remoteList], deletedIds);
+        if (typeof window !== "undefined") {
+          localStorage.setItem("rma_g3_sessions", JSON.stringify(sessions));
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Failed fetching G3 sessions from Firestore, using local cache:", err);
+  }
+
+  return sessions;
+}
+
+export async function saveG3Session(session: G3SessionRecord): Promise<G3SessionRecord[]> {
+  const cleanId = (session.id || `session-${Date.now()}`).replace(/[^a-zA-Z0-9_\\-]/g, "-");
+  const payload: G3SessionRecord = {
+    ...session,
+    id: cleanId,
+    updatedAt: new Date().toISOString()
+  };
+
+  if (typeof window !== "undefined") {
+    try {
+      const deleted = getDeletedG3SessionIdsLocal().filter((id) => id !== payload.id);
+      localStorage.setItem("rma_g3_deleted_sessions", JSON.stringify(deleted));
+    } catch {}
+  }
+
+  const deletedIds = new Set(getDeletedG3SessionIdsLocal());
+  let localList: G3SessionRecord[] = [];
+  if (typeof window !== "undefined") {
+    try {
+      const raw = localStorage.getItem("rma_g3_sessions");
+      if (raw) localList = JSON.parse(raw);
+    } catch {}
+  }
+
+  const updated = mergeG3Sessions([DEFAULT_G3_SESSIONS, localList, [payload]], deletedIds);
+
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem("rma_g3_sessions", JSON.stringify(updated));
+      window.dispatchEvent(new Event("rma_g3_sessions_updated"));
+    } catch {}
+  }
+
+  try {
+    const { doc, setDoc } = await import("firebase/firestore");
+    const db = await getFirestoreDb();
+    await setDoc(doc(db, "g3_sessions", payload.id), JSON.parse(JSON.stringify(payload)));
+  } catch (err) {
+    console.warn("Failed saving G3 session to Firestore:", err);
+  }
+
+  return updated;
+}
+
+export async function deleteG3Session(id: string): Promise<G3SessionRecord[]> {
+  if (typeof window !== "undefined") {
+    try {
+      const deleted = Array.from(new Set([...getDeletedG3SessionIdsLocal(), id]));
+      localStorage.setItem("rma_g3_deleted_sessions", JSON.stringify(deleted));
+    } catch {}
+  }
+
+  let current = await getG3Sessions();
+  current = current.filter((s) => s.id !== id);
+
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem("rma_g3_sessions", JSON.stringify(current));
+      window.dispatchEvent(new Event("rma_g3_sessions_updated"));
+    } catch {}
+  }
+
+  try {
+    const { doc, deleteDoc } = await import("firebase/firestore");
+    const db = await getFirestoreDb();
+    await deleteDoc(doc(db, "g3_sessions", id));
+  } catch (err) {
+    console.warn("Failed deleting G3 session from Firestore:", err);
+  }
+
+  return current;
+}
+
 // Save visitor check-in
 export async function saveVisitorCheckIn(checkIn: Omit<VisitorCheckIn, "id" | "checkedInAt">): Promise<VisitorCheckIn> {
   const newCheck: VisitorCheckIn = JSON.parse(
@@ -2312,6 +2687,9 @@ const ADMIN_TAB_LABELS_LOOKUP: Record<string, string> = {
   "dashboard": "Overview Dashboard",
   "reg-cii": "Corper Impact (CII) Registrations",
   "reg-rma": "Right-Minds (RMA) Registrations",
+  "reg-g3": "G3 Summit Registrations",
+  "g3-sessions": "G3 Sessions & Summaries",
+  "reg-smd": "Hangout with SMD 2027",
   "teen-bootcamp": "Teen Bootcamp 2026",
   "payments": "Payments Bureau",
   "events": "Events Manager",
@@ -5136,6 +5514,27 @@ export async function subscribeToRealtimeUpdates(): Promise<void> {
         window.dispatchEvent(new Event("rma_g3_meet_updated"));
       }
     }, (err) => handleSnapshotErr(err, "G3 Meet Settings"));
+
+    // 6c. G3 Summit Sessions & Summaries
+    onSnapshot(collection(db, "g3_sessions"), (querySnap) => {
+      const fbSessions: G3SessionRecord[] = [];
+      querySnap.forEach((docSnap) => {
+        fbSessions.push({ id: docSnap.id, ...(docSnap.data() as Omit<G3SessionRecord, "id">) } as G3SessionRecord);
+      });
+      if (fbSessions.length > 0) {
+        const deletedIds = new Set(getDeletedG3SessionIdsLocal());
+        let localList: G3SessionRecord[] = [];
+        try {
+          const raw = localStorage.getItem("rma_g3_sessions");
+          if (raw) localList = JSON.parse(raw);
+        } catch {}
+        const merged = mergeG3Sessions([DEFAULT_G3_SESSIONS, localList, fbSessions], deletedIds);
+        try {
+          localStorage.setItem("rma_g3_sessions", JSON.stringify(merged));
+        } catch {}
+        window.dispatchEvent(new Event("rma_g3_sessions_updated"));
+      }
+    }, (err) => handleSnapshotErr(err, "G3 Sessions"));
 
     // 7. Website Popups
     onSnapshot(collection(db, "website_popups"), (querySnap) => {
