@@ -296,7 +296,7 @@ export default function Footer({ onOpenJoin, onViewAdmin, onViewTeam, onViewAbou
         </div>
 
         {/* Bottom copyright details */}
-        <div className="pt-8 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+        <div className="pt-8 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-600">
           <div className="flex flex-wrap items-center justify-center gap-3">
             {socialChannels.map((channel, idx) => {
               const IconComp = channel.Icon;
@@ -324,10 +324,24 @@ export default function Footer({ onOpenJoin, onViewAdmin, onViewTeam, onViewAbou
             )}
           </div>
 
-          <div className="text-center md:text-right space-y-1">
+          <div className="text-center">
+            <a
+              href="https://oluwatimilehin.com.ng"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-700 hover:text-brand-orange transition-colors"
+            >
+              <span>Powered by</span>
+              <span className="font-extrabold text-brand-blue underline underline-offset-4">
+                Cv
+              </span>
+            </a>
+          </div>
+
+          <div className="text-center md:text-right space-y-1 md:pr-14">
             <p 
               onClick={handleCopyrightClick} 
-              className="cursor-default select-none transition-colors duration-200"
+              className="cursor-default select-none transition-colors duration-200 text-slate-500"
             >
               &copy; {new Date().getFullYear()} {brand.brandName}. All Rights Reserved.
             </p>

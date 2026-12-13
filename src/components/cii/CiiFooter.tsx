@@ -104,9 +104,21 @@ export default function CiiFooter({ onBack, onNavigateSection, onSelectTrack }: 
 
         {/* Bottom bar */}
         <div className="mt-12 pt-8 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-center">
-          <p className="text-xs text-slate-500 font-mono">
-            &copy; {new Date().getFullYear()} Corper Impact Initiative (CII) & Right Minds Africa Hub. All rights reserved. Registered socio-youth development association.
+          <p className="text-xs text-slate-500 font-mono text-center sm:text-left">
+            &copy; {new Date().getFullYear()} Corper Impact Initiative (CII) &amp; Right Minds Africa Hub. All rights reserved. Registered socio-youth development association.
           </p>
+
+          <a
+            href="https://oluwatimilehin.com.ng"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs font-mono font-semibold text-slate-200 hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+          >
+            Powered by{" "}
+            <span className="font-extrabold text-amber-400 underline underline-offset-4">
+              Cv
+            </span>
+          </a>
           
           <div className="flex items-center gap-4 text-xs text-slate-400 font-mono">
             <button onClick={onBack} className="hover:text-white transition-colors uppercase cursor-pointer">
